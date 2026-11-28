@@ -226,7 +226,7 @@ dialog.modal[open] { display: flex; flex-direction: column; animation: dlg-in .1
 dialog.modal::backdrop { background: light-dark(#0f172a59, #000b); backdrop-filter: blur(6px); }
 .dlg-head { display: flex; align-items: center; gap: .6rem; padding: .95rem 1rem .95rem 1.35rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .dlg-head h2 { margin: 0; font-size: 1.05rem; font-weight: 700; letter-spacing: -.015em; flex: 1; min-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dlg-body { padding: 1.1rem 1.35rem 1.35rem; overflow: auto; flex: 1; min-height: 0; }
+.dlg-body { padding: 1.1rem 1.35rem 1.35rem; overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
 .dlg-foot { display: flex; align-items: center; gap: .5rem; padding: .8rem 1.35rem calc(.8rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 60%, var(--card)); }
 .dlg-foot .msg { flex: 1; color: var(--err); font-size: .88rem; min-width: 0; }
 form.grid { display: grid; grid-template-columns: 1fr 1fr; gap: .85rem; }
@@ -1960,9 +1960,18 @@ async function resumeSession(s) {
 	}
 }
 
+/**
+ * showModal focuses the first field. On phones that is the search box: the keyboard comes up and
+ * iOS shifts the page under the fixed dialog, so the list stops scrolling. Touch users tap it instead.
+ */
+function showModalNoKeyboard(dialog) {
+	dialog.showModal();
+	if (matchMedia("(pointer: coarse)").matches && document.activeElement?.matches("input, textarea")) document.activeElement.blur();
+}
+
 $("open-resume").addEventListener("click", () => {
 	$("resume-filter").value = "";
-	resumeDialog.showModal();
+	showModalNoKeyboard(resumeDialog);
 	loadRecent();
 });
 $("resume-filter").addEventListener("input", ev => {
@@ -2887,7 +2896,7 @@ function openDocs(h) {
 	$("doc-list").replaceChildren();
 	$("doc-body").replaceChildren(el("p", { class: "plan-note" }, "불러오는 중…"));
 	$("doc-layout").classList.remove("show-list");
-	$("doc-dialog").showModal();
+	showModalNoKeyboard($("doc-dialog"));
 	loadDocs();
 	clearInterval(docs.timer);
 	docs.timer = setInterval(loadDocs, DOC_POLL_MS);
