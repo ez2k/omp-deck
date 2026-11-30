@@ -4,6 +4,7 @@ import type { Dirent } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Database } from "bun:sqlite";
 import {
 	LETSENCRYPT_DIRECTORY,
 	certificateDomains,
@@ -729,7 +730,7 @@ async function changeModel(instanceId: string, req: Request): Promise<Response> 
 	if (model || hasAccounts) {
 		const choice = { ...accountsFor(host.sessionId, host.cwd) };
 		for (const [provider, key] of Object.entries(accounts)) key ? (choice[provider] = key) : delete choice[provider];
-		const denied = modelAccessError(model || `${host.model.provider}/${host.model.id}`, choice);
+		const denied = accountBlockError(accounts) ?? modelAccessError(model || `${host.model.provider}/${host.model.id}`, choice);
 		if (denied) return json({ error: denied }, 400);
 	}
 	if (thinking && !THINKING_LEVELS.has(thinking)) return json({ error: "thinking 값이 올바르지 않습니다" }, 400);
@@ -840,6 +841,64 @@ async function rememberAccounts(choice: Record<string, string>, cwd: string, ses
 /** The accounts a starting session should pin: its own earlier choice, else its project's. */
 function accountsFor(sessionId: string, cwd: string): Record<string, string> {
 	return accountPrefs.bySession[sessionId] ?? accountPrefs.byCwd[path.resolve(cwd)] ?? {};
+}
+
+// ---------- accounts omp is routing around (its own `auth_credential_blocks`) ----------
+
+const AGENT_DB = path.join(os.homedir(), ".omp", "agent", "agent.db");
+const BLOCKS_TTL_MS = 10_000;
+/** Blocks that take the whole account out; others (model-limit:<id>, service-tier:…) cover one model or tier. */
+const ACCOUNT_BLOCK_REASONS: Record<string, string> = {
+	"oauth-org-policy": "조직 설정이 OAuth 로그인을 허용하지 않음",
+	auth: "인증 실패 (다시 로그인 필요)",
+	"oauth-refresh-failure": "로그인 갱신 실패 (다시 로그인 필요)",
+	"account-policy": "계정 정책으로 거절됨",
+	"": "사용 한도 도달",
+};
+interface AccountBlock {
+	reason: string;
+	until: number;
+}
+
+let blocksCache: { at: number; map: Record<string, AccountBlock> } | null = null;
+/**
+ * Identity key -> why omp skips that account and until when. An explicit pin does not hold
+ * against these: omp serves the session from another account instead.
+ */
+function accountBlocks(): Record<string, AccountBlock> {
+	if (blocksCache && Date.now() - blocksCache.at < BLOCKS_TTL_MS) return blocksCache.map;
+	const map: Record<string, AccountBlock> = {};
+	try {
+		const db = new Database(AGENT_DB, { readonly: true });
+		try {
+			const rows = db
+				.query(
+					"SELECT c.identity_key AS key, b.block_scope AS scope, b.blocked_until_ms AS until FROM auth_credential_blocks b " +
+						"JOIN auth_credentials c ON c.id = b.credential_id WHERE b.blocked_until_ms > ? AND c.identity_key IS NOT NULL",
+				)
+				.all(Date.now()) as { key: string; scope: string; until: number }[];
+			for (const r of rows) {
+				const reason = ACCOUNT_BLOCK_REASONS[r.scope];
+				if (reason && (map[r.key]?.until ?? 0) < r.until) map[r.key] = { reason, until: r.until };
+			}
+		} finally {
+			db.close();
+		}
+	} catch {} // no omp database or another schema: nothing known
+	blocksCache = { at: Date.now(), map };
+	return map;
+}
+
+/** Refusal for picking a blocked account, naming why and until when (Korean time). */
+function accountBlockError(choice: Record<string, string>): string | null {
+	const blocks = accountBlocks();
+	for (const key of Object.values(choice)) {
+		const b = key ? blocks[key] : undefined;
+		if (!b) continue;
+		const until = new Date(b.until).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
+		return `${key.replace(/^email:|\|org:.*$/g, "")} 계정은 지금 쓸 수 없습니다: ${b.reason}. omp가 ${until}까지 이 계정을 건너뛰고 다른 계정으로 보냅니다`;
+	}
+	return null;
 }
 
 // ---------- model access per account (learned from the provider's "model not found" replies) ----------
@@ -1871,7 +1930,7 @@ async function createSession(req: Request): Promise<Response> {
 	const accounts = nodeId ? {} : await validAccountChoice(body.accounts);
 	if (typeof accounts === "string") return json({ error: accounts }, 400);
 	// The accounts the new session pins: the ones picked here over the folder's remembered choice.
-	const denied = !nodeId && model && modelAccessError(model, { ...accountsFor("", cwd), ...accounts });
+	const denied = accountBlockError(accounts) || (!nodeId && model && modelAccessError(model, { ...accountsFor("", cwd), ...accounts }));
 	if (denied) return json({ error: denied }, 400);
 
 	const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
@@ -2525,7 +2584,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 		}
 		if (pathname === "/api/accounts" && method === "GET") {
 			try {
-				return json({ accounts: await listAccounts(), byCwd: accountPrefs.byCwd, modelUnavailable });
+				return json({ accounts: await listAccounts(), byCwd: accountPrefs.byCwd, modelUnavailable, blocked: accountBlocks() });
 			} catch {
 				return json({ accounts: [], byCwd: {} });
 			}

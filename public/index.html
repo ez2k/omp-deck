@@ -183,6 +183,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 1.25rem max(1.25rem, env(safe
 .model-btn:disabled { opacity: 1; cursor: default; }
 .model-btn .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-btn .th { flex: none; padding: 0 .35rem; border-radius: 5px; background: var(--surface); font-size: .72rem; font-weight: 600; color: var(--muted); }
+.model-btn .th.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .model-btn svg.i { width: 12px; height: 12px; color: var(--faint); }
 .meta-row .sep { color: var(--faint); }
 .chip-copy {
@@ -892,6 +893,7 @@ const state = {
 	models: [], // [{ selector, provider, name, thinking[] }] from /api/models
 	accounts: [], // logged-in accounts [{ provider, key, email, orgName }] from /api/accounts
 	modelUnavailable: {}, // account key -> model selectors its provider said it does not have
+	accountBlocked: {}, // account key -> { reason, until } while omp routes around it
 	accountsByCwd: {}, // project folder -> { provider: key } (the last choice there)
 	usageByEmail: {}, // account email -> its usage limits, for the account pickers
 	nodes: [], // remote computers (see /api/nodes)
@@ -1788,14 +1790,21 @@ function renderAccountSelects(box, choice, { disabledReason = null, note = null,
 	box.replaceChildren(...choosableProviders().map(provider => {
 		const sel = el("select", { "data-provider": provider, disabled: !!disabledReason },
 			el("option", { value: "" }, "자동 (사용량을 보고 omp가 선택)"),
-			...state.accounts.filter(a => a.provider === provider).map(a =>
-				el("option", { value: a.key }, `${a.email}${accountUsageText(a.email)}${active[provider] === a.key ? " · 지금 사용 중" : ""}`)));
+			...state.accounts.filter(a => a.provider === provider).map(a => {
+				const b = state.accountBlocked[a.key];
+				return el("option", { value: a.key, "data-blocked": b ? "1" : null },
+					`${a.email}${b ? ` — 사용 불가: ${b.reason} (${blockUntilText(b.until)}까지)` : accountUsageText(a.email)}${active[provider] === a.key ? " · 지금 사용 중" : ""}`);
+			}));
 		sel.value = choice[provider] ?? "";
 		sel.dataset.initial = sel.value;
 		const hint = disabledReason ?? note;
 		return el("label", {}, el("span", {}, `${PROVIDER_NAMES[provider] ?? provider} 계정`), sel,
 			hint && el("small", { class: "muted" }, hint));
 	}));
+}
+
+function blockUntilText(ms) {
+	return new Date(ms).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 /**
@@ -1816,7 +1825,11 @@ function syncModelAccess(modelSel, box) {
 	}
 	for (const sel of box.querySelectorAll("select[data-provider]")) {
 		const model = modelSel.value.startsWith(`${sel.dataset.provider}/`) ? modelSel.value : "";
-		for (const o of sel.options) if (o.value) mark(o, lacks(o.value, model), "이 모델 없음", o.value === sel.value);
+		for (const o of sel.options) {
+			if (!o.value) continue;
+			mark(o, lacks(o.value, model), "이 모델 없음", o.value === sel.value);
+			if (o.dataset.blocked && o.value !== sel.value) o.disabled = true; // omp would serve another account anyway
+		}
 	}
 }
 
@@ -1847,14 +1860,19 @@ function accountRow(h) {
 	const key = h.accounts?.[provider];
 	const email = state.accounts.find(a => a.key === key)?.email ?? (key ? key.replace(/^email:|\|org:.*$/g, "")
 		: h.accountControl ? "다음 요청 때 정해짐" : "알 수 없음 (바꾸면 확인됨)");
-	const pinned = !!h.accountChoice?.[provider];
-	return el("div", { class: "meta-row", title: pinned ? "고른 계정 (한도에 걸리면 omp가 잠시 다른 계정을 씀)" : "자동: omp가 사용량을 보고 고른 계정" },
+	const pinnedKey = h.accountChoice?.[provider];
+	const pinned = !!pinnedKey;
+	// A pinned account omp routes around (blocked) leaves the session on another one: say which and why.
+	const blocked = pinnedKey && pinnedKey !== key ? state.accountBlocked[pinnedKey] : null;
+	const pinnedName = pinnedKey?.replace(/^email:|\|org:.*$/g, "");
+	return el("div", { class: "meta-row", title: blocked ? `고른 계정 ${pinnedName}: ${blocked.reason} (${blockUntilText(blocked.until)}까지 다른 계정 사용)`
+		: pinned ? "고른 계정 (한도에 걸리면 omp가 잠시 다른 계정을 씀)" : "자동: omp가 사용량을 보고 고른 계정" },
 		icon("users"),
 		el("button", { type: "button", class: "model-btn", disabled: !h.accountControl && !h.restartable,
 			title: h.accountControl ? "계정 바꾸기" : "계정 바꾸기 (세션이 한 번 다시 시작됩니다)",
 			onclick: () => openModelDialog(h) },
 			el("span", { class: "v" }, email),
-			el("span", { class: "th" }, pinned ? "고정" : "자동"),
+			el("span", { class: blocked ? "th warn" : "th" }, blocked ? `${pinnedName.replace(/@.*$/, "")} 사용 불가` : pinned ? "고정" : "자동"),
 			(h.accountControl || h.restartable) && icon("pencil")));
 }
 
@@ -1864,7 +1882,8 @@ async function loadAccounts() {
 		state.accounts = r.accounts;
 		state.accountsByCwd = r.byCwd ?? {};
 		state.modelUnavailable = r.modelUnavailable ?? {};
-		renderNewAccounts();
+		state.accountBlocked = r.blocked ?? {};
+		if (!$("new-dialog").open) renderNewAccounts(); // never reset picks being made
 		state.renderedSignature = null; // cards show the account row only with a choice
 		render();
 	} catch {}
@@ -3019,6 +3038,7 @@ refresh().then(() => notificationParam && handleNotificationLink(notificationPar
 setInterval(refresh, POLL_MS);
 loadUsage();
 setInterval(loadUsage, USAGE_POLL_MS);
+setInterval(loadAccounts, USAGE_POLL_MS); // omp blocks and unblocks accounts on its own
 loadNodes();
 setInterval(loadNodes, NODES_POLL_MS);
 setInterval(() => nodesDialog.open && loadNodes(), 2_000); // follow updates live while the window is open
