@@ -134,15 +134,19 @@ export default function sessionBridge(pi: Pi): void {
 		return null;
 	};
 
-	/** provider -> the account now serving it (the model's provider, plus any with a choice). */
-	const activeAccounts = (ctx: Ctx) => {
+	/** The account now serving `provider` in this session. */
+	const activeAccount = (ctx: Ctx, provider: string): string | null => {
 		const auth = ctx.modelRegistry?.authStorage;
 		const sessionId = ctx.sessionManager?.getSessionId?.();
+		const active = auth && sessionId ? auth.oauth.accounts(provider, sessionId).find(a => a.active) : undefined;
+		return active ? accountKey(active) : null;
+	};
+
+	/** provider -> the account now serving it (the model's provider, plus any with a choice). */
+	const activeAccounts = (ctx: Ctx) => {
 		const out: Record<string, string> = {};
-		if (!auth || !sessionId) return out;
 		for (const provider of new Set([ctx.model?.provider, ...Object.keys(chosen)].filter((p): p is string => !!p))) {
-			const active = auth.oauth.accounts(provider, sessionId).find(a => a.active);
-			const key = active && accountKey(active);
+			const key = activeAccount(ctx, provider);
 			if (key) out[provider] = key;
 		}
 		return out;
@@ -256,6 +260,16 @@ export default function sessionBridge(pi: Pi): void {
 	pi.on("agent_start", (_event, ctx) => {
 		if (ctx.agent?.kind === "sub" || !Object.keys(chosen).length) return;
 		pinChosen(ctx);
+	});
+	// A provider that answers "model not found" for the account in use (e.g. a model only some plans
+	// get): the dashboard remembers the pair and stops offering it.
+	pi.on<{ message?: { role?: string; provider?: string; model?: string; errorMessage?: string } }>("message_end", (event, ctx) => {
+		const m = event.message;
+		if (m?.role !== "assistant" || !m.provider || !m.model || !m.errorMessage) return;
+		if (!/not_found_error/.test(m.errorMessage) || !/\bmodel\b/i.test(m.errorMessage)) return;
+		const account = activeAccount(ctx, m.provider);
+		if (!account) return;
+		void call("/internal/model-unavailable", { method: "POST", body: JSON.stringify({ model: `${m.provider}/${m.model}`, account }) });
 	});
 	pi.on("session_shutdown", () => {
 		generation++;

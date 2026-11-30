@@ -891,6 +891,7 @@ const state = {
 	rootDirs: [],
 	models: [], // [{ selector, provider, name, thinking[] }] from /api/models
 	accounts: [], // logged-in accounts [{ provider, key, email, orgName }] from /api/accounts
+	modelUnavailable: {}, // account key -> model selectors its provider said it does not have
 	accountsByCwd: {}, // project folder -> { provider: key } (the last choice there)
 	usageByEmail: {}, // account email -> its usage limits, for the account pickers
 	nodes: [], // remote computers (see /api/nodes)
@@ -1758,6 +1759,7 @@ function openModelDialog(h) {
 		disabledReason: h.accountControl || h.restartable ? null : "tmux 밖에서 실행 중이라 계정을 바꿀 수 없습니다",
 		note: h.accountControl ? null : "계정을 바꾸면 이 세션이 한 번 다시 시작됩니다. 대화는 그대로 이어지고, 작업 중이면 끝난 뒤에 바꿀 수 있습니다.",
 	});
+	syncModelAccess($("chg-model"), $("chg-accounts"));
 	modelDialog.showModal();
 }
 
@@ -1796,6 +1798,28 @@ function renderAccountSelects(box, choice, { disabledReason = null, note = null,
 	}));
 }
 
+/**
+ * Marks model/account pairs the provider answered "model not found" for: a model the picked account
+ * lacks, and an account that lacks the picked model. Other such options cannot be chosen; the one
+ * already selected stays enabled (with the warning) so either side can still be changed.
+ */
+function syncModelAccess(modelSel, box) {
+	const lacks = (key, selector) => !!key && !!selector && (state.modelUnavailable[key] ?? []).includes(selector);
+	const choice = readAccountSelects(box);
+	const mark = (o, blocked, note, selected) => {
+		o.dataset.name ??= o.textContent;
+		o.textContent = blocked ? `${o.dataset.name} — ${note}` : o.dataset.name;
+		o.disabled = blocked && !selected;
+	};
+	for (const o of modelSel.options) {
+		if (o.value) mark(o, lacks(choice[o.value.slice(0, o.value.indexOf("/"))], o.value), "이 계정에서 쓸 수 없음", o.value === modelSel.value);
+	}
+	for (const sel of box.querySelectorAll("select[data-provider]")) {
+		const model = modelSel.value.startsWith(`${sel.dataset.provider}/`) ? modelSel.value : "";
+		for (const o of sel.options) if (o.value) mark(o, lacks(o.value, model), "이 모델 없음", o.value === sel.value);
+	}
+}
+
 /** `{ provider: key | "" }` for the selects whose value differs from what they opened with. */
 function readAccountSelects(box, changedOnly = false) {
 	const out = {};
@@ -1812,6 +1836,7 @@ function renderNewAccounts() {
 	if (selectedNode()) return box.replaceChildren();
 	const cwd = $("cwd-input").value.trim().replace(/\/+$/, "");
 	renderAccountSelects(box, state.accountsByCwd[cwd] ?? {});
+	syncModelAccess($("new-model"), box);
 }
 
 /** Card row naming the account a session runs on, where there is a choice to make. */
@@ -1838,14 +1863,23 @@ async function loadAccounts() {
 		const r = await api("/api/accounts");
 		state.accounts = r.accounts;
 		state.accountsByCwd = r.byCwd ?? {};
+		state.modelUnavailable = r.modelUnavailable ?? {};
 		renderNewAccounts();
 		state.renderedSignature = null; // cards show the account row only with a choice
 		render();
 	} catch {}
 }
 
-$("chg-model").addEventListener("change", ev => fillThinkingSelect($("chg-thinking"), ev.currentTarget.value, $("chg-thinking").value, "그대로"));
-$("new-model").addEventListener("change", ev => fillThinkingSelect($("new-thinking"), ev.currentTarget.value, $("new-thinking").value));
+$("chg-model").addEventListener("change", ev => {
+	fillThinkingSelect($("chg-thinking"), ev.currentTarget.value, $("chg-thinking").value, "그대로");
+	syncModelAccess($("chg-model"), $("chg-accounts"));
+});
+$("chg-accounts").addEventListener("change", () => syncModelAccess($("chg-model"), $("chg-accounts")));
+$("new-model").addEventListener("change", ev => {
+	fillThinkingSelect($("new-thinking"), ev.currentTarget.value, $("new-thinking").value);
+	syncModelAccess($("new-model"), $("new-accounts"));
+});
+$("new-accounts").addEventListener("change", () => syncModelAccess($("new-model"), $("new-accounts")));
 $("model-form").addEventListener("submit", async ev => {
 	ev.preventDefault();
 	const h = modelChange.host;

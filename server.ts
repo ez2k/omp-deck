@@ -726,6 +726,12 @@ async function changeModel(instanceId: string, req: Request): Promise<Response> 
 	const hasAccounts = Object.keys(accounts).length > 0;
 	if (!model && !thinking && !hasAccounts) return json({ error: "바꿀 항목을 고르세요" }, 400);
 	if (model && !(await listModels()).some(m => m.selector === model)) return json({ error: `쓸 수 있는 모델이 아닙니다: ${model}` }, 400);
+	if (model || hasAccounts) {
+		const choice = { ...accountsFor(host.sessionId, host.cwd) };
+		for (const [provider, key] of Object.entries(accounts)) key ? (choice[provider] = key) : delete choice[provider];
+		const denied = modelAccessError(model || `${host.model.provider}/${host.model.id}`, choice);
+		if (denied) return json({ error: denied }, 400);
+	}
 	if (thinking && !THINKING_LEVELS.has(thinking)) return json({ error: "thinking 값이 올바르지 않습니다" }, 400);
 
 	if ((model || thinking) && control < 1) {
@@ -834,6 +840,31 @@ async function rememberAccounts(choice: Record<string, string>, cwd: string, ses
 /** The accounts a starting session should pin: its own earlier choice, else its project's. */
 function accountsFor(sessionId: string, cwd: string): Record<string, string> {
 	return accountPrefs.bySession[sessionId] ?? accountPrefs.byCwd[path.resolve(cwd)] ?? {};
+}
+
+// ---------- model access per account (learned from the provider's "model not found" replies) ----------
+
+const MODEL_ACCESS_FILE = path.join(DATA_DIR, "model-access.json");
+/** Account identity key -> model selectors its provider answered "not found" for under that account. */
+let modelUnavailable: Record<string, string[]> = {};
+try {
+	modelUnavailable = JSON.parse(await fs.readFile(MODEL_ACCESS_FILE, "utf8")).unavailable ?? {};
+} catch {}
+
+async function markModelUnavailable(account: string, selector: string): Promise<void> {
+	const list = modelUnavailable[account] ?? [];
+	if (list.includes(selector)) return;
+	modelUnavailable[account] = [...list, selector];
+	console.log(`[모델] ${selector}: ${account.replace(/^email:|\|org:.*$/g, "")} 계정에서 쓸 수 없음 (제공사 응답 404)`);
+	await fs.mkdir(DATA_DIR, { recursive: true });
+	await fs.writeFile(MODEL_ACCESS_FILE, JSON.stringify({ unavailable: modelUnavailable }, null, 2), { mode: 0o600 });
+}
+
+/** Why `selector` cannot run on the account `choice` pins for its provider; null when nothing is known against it. */
+function modelAccessError(selector: string, choice: Record<string, string>): string | null {
+	const key = choice[selector.slice(0, selector.indexOf("/"))];
+	if (!key || !modelUnavailable[key]?.includes(selector)) return null;
+	return `${selector}은(는) ${key.replace(/^email:|\|org:.*$/g, "")} 계정에서 쓸 수 없는 모델입니다 (제공사가 '모델 없음'으로 답했습니다). 다른 모델이나 계정을 고르세요`;
 }
 
 async function applyUpdatesWhenIdle(): Promise<void> {
@@ -1221,6 +1252,16 @@ async function handleInternal(req: Request, server: Server, pathname: string): P
 	if (pathname === "/internal/session-accounts" && req.method === "GET") {
 		const u = new URL(req.url);
 		return json({ accounts: accountsFor(u.searchParams.get("sessionId") ?? "", u.searchParams.get("cwd") ?? "/") });
+	}
+	if (pathname === "/internal/model-unavailable" && req.method === "POST") {
+		const b = await readJsonBody(req);
+		const model = typeof b.model === "string" ? b.model : "";
+		const account = typeof b.account === "string" ? b.account : "";
+		if (!MODEL_RE.test(model) || !model.includes("/") || !/^email:[^\s|]{3,200}(\|org:[\w-]{1,80})?$/.test(account)) {
+			return json({ error: "invalid" }, 400);
+		}
+		await markModelUnavailable(account, model);
+		return json({ ok: true });
 	}
 	const controlPath = /^\/internal\/session-control\/([0-9a-f-]{36})(\/result)?$/.exec(pathname);
 	if (controlPath) {
@@ -1829,6 +1870,9 @@ async function createSession(req: Request): Promise<Response> {
 	// Accounts are this server's logins; a remote computer uses its own.
 	const accounts = nodeId ? {} : await validAccountChoice(body.accounts);
 	if (typeof accounts === "string") return json({ error: accounts }, 400);
+	// The accounts the new session pins: the ones picked here over the folder's remembered choice.
+	const denied = !nodeId && model && modelAccessError(model, { ...accountsFor("", cwd), ...accounts });
+	if (denied) return json({ error: denied }, 400);
 
 	const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
 	if (prompt.length > 4000) return json({ error: "prompt는 4000자 이하여야 합니다" }, 400);
@@ -2481,7 +2525,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 		}
 		if (pathname === "/api/accounts" && method === "GET") {
 			try {
-				return json({ accounts: await listAccounts(), byCwd: accountPrefs.byCwd });
+				return json({ accounts: await listAccounts(), byCwd: accountPrefs.byCwd, modelUnavailable });
 			} catch {
 				return json({ accounts: [], byCwd: {} });
 			}
