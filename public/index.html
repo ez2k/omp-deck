@@ -268,7 +268,11 @@ form.grid .field > label { font-weight: 500; }
 dialog#doc-dialog, dialog#resume-dialog { width: min(1180px, 97vw); }
 dialog#doc-dialog { height: 92dvh; }
 .doc-head #doc-meta { font-size: .85rem; order: 2; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-head [data-close] { order: 3; }
+.doc-head [data-close], .doc-head #doc-download { order: 3; }
+.media-view { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
+.media-view video { width: 100%; max-height: 68dvh; border-radius: 8px; background: #000; }
+.media-view audio { width: min(100%, 560px); margin-top: 2rem; }
+.media-view iframe { width: 100%; height: 72dvh; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 #doc-back { display: none; }
 .doc-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; }
 .doc-side { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
@@ -545,6 +549,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
 	<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
 	<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+	<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></symbol>
 	<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
 	<symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
 	<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -851,6 +856,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<button type="button" class="ghost" id="doc-back">← 목록</button>
 		<h2 id="doc-title">파일</h2>
 		<span id="doc-meta" class="muted"></span>
+		<button type="button" class="ghost icon" id="doc-download" hidden title="다운로드" aria-label="다운로드"><svg class="i"><use href="#i-download"/></svg></button>
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="doc-layout" id="doc-layout">
@@ -860,7 +866,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 				<button type="button" data-filter="all" class="on">전체</button>
 				<button type="button" data-filter="recent">최근 변경</button>
 				<button type="button" data-filter="markdown">문서</button>
-				<button type="button" data-filter="image">이미지</button>
+				<button type="button" data-filter="image">미디어</button>
 			</div>
 			<div class="doc-list" id="doc-list"></div>
 		</aside>
@@ -2682,7 +2688,9 @@ const DOC_POLL_MS = 10000;
 const DOC_EXT_RE = /\.(md|markdown|mdx)$/i;
 const RECENT_MS = 24 * 3600_000;
 const RECENT_LIMIT = 50;
-const KIND_LABEL = { markdown: "MD", image: "IMG", file: "" };
+const KIND_LABEL = { markdown: "MD", image: "IMG", video: "VID", audio: "AUD", pdf: "PDF", file: "" };
+/** Which entry kinds each list filter shows (`all` and `recent` show every kind). */
+const FILTER_KINDS = { markdown: ["markdown", "pdf"], image: ["image", "video", "audio"] };
 const docs = {
 	host: null,
 	session: [],
@@ -2767,7 +2775,7 @@ function defaultDoc() {
 function visibleEntries() {
 	const q = $("doc-filter").value.trim().toLowerCase();
 	const all = [...docs.session.map(e => ({ source: "plan", ...e })), ...docs.project.map(e => ({ source: "project", ...e }))];
-	const match = e => (!q || e.path.toLowerCase().includes(q)) && (docs.filter === "all" || docs.filter === "recent" || e.kind === docs.filter);
+	const match = e => (!q || e.path.toLowerCase().includes(q)) && (!FILTER_KINDS[docs.filter] || FILTER_KINDS[docs.filter].includes(e.kind));
 	const recent = all.filter(e => match(e) && Date.now() - e.mtime < RECENT_MS).sort((a, b) => b.mtime - a.mtime).slice(0, RECENT_LIMIT);
 	if (docs.filter === "recent") return { groups: [["최근 24시간 변경", recent]] };
 	const groups = [
@@ -2820,7 +2828,21 @@ function renderImage(d, res) {
 			index >= 0 && el("span", { class: "muted", style: "align-self:center" }, `${index + 1} / ${total}`),
 			el("button", { type: "button", disabled: !next, onclick: () => go(next) }, "다음 →"),
 			el("button", { type: "button", onclick: () => window.open(rawUrl(d, res.mtime), "_blank", "noopener") }, "원본 보기"),
-			el("a", { href: rawUrl(d, res.mtime, true), download: "" }, el("button", { type: "button" }, "다운로드")),
+		),
+	);
+}
+
+/** Video, audio and PDF play in the browser's own player; "새 탭" helps where the inline one is cramped (PDF on phones). */
+function renderMedia(d, res) {
+	const src = rawUrl(d, res.mtime);
+	const player = res.kind === "video" ? el("video", { src, controls: "", playsinline: "", preload: "metadata" })
+		: res.kind === "audio" ? el("audio", { src, controls: "", preload: "metadata" })
+		: el("iframe", { src, title: d.path });
+	return el("div", { class: "media-view" },
+		player,
+		res.kind !== "pdf" && el("p", { class: "muted" }, "재생되지 않으면 이 브라우저가 지원하지 않는 형식입니다. 다운로드해서 여세요."),
+		el("div", { class: "img-tools" },
+			el("button", { type: "button", onclick: () => window.open(src, "_blank", "noopener") }, "새 탭에서 보기"),
 		),
 	);
 }
@@ -2832,6 +2854,7 @@ async function showDoc(force = false) {
 	if (!d) {
 		docs.shown = null;
 		$("doc-meta").textContent = "";
+		$("doc-download").hidden = true;
 		body.replaceChildren(el("p", { class: "plan-note" }, "표시할 파일이 없습니다. 왼쪽 목록에서 고르세요."));
 		return;
 	}
@@ -2842,7 +2865,11 @@ async function showDoc(force = false) {
 		if (docs.host !== host || docs.current !== d) return;
 		const sameDoc = docs.shown?.startsWith(`${docKey(d)}:`);
 		const top = body.scrollTop;
+		const dl = $("doc-download");
+		dl.dataset.href = rawUrl(d, res.mtime, true);
+		dl.hidden = false;
 		if (res.kind === "image") body.replaceChildren(renderImage(d, res));
+		else if (res.kind === "video" || res.kind === "audio" || res.kind === "pdf") body.replaceChildren(renderMedia(d, res));
 		else if (res.binary) {
 			body.replaceChildren(el("div", { class: "file-note" },
 				el("p", {}, "미리 볼 수 없는 파일입니다 (바이너리)."),
@@ -2856,6 +2883,7 @@ async function showDoc(force = false) {
 	} catch (err) {
 		if (docs.host !== host) return;
 		docs.shown = null;
+		$("doc-download").hidden = true;
 		body.replaceChildren(el("p", { class: "plan-note" }, err.message));
 	}
 }
@@ -2903,6 +2931,10 @@ function openDocs(h) {
 }
 
 $("doc-filter").addEventListener("input", renderDocList);
+$("doc-download").addEventListener("click", ev => {
+	const href = ev.currentTarget.dataset.href;
+	if (href) el("a", { href, download: "" }).click();
+});
 $("doc-filters").addEventListener("click", ev => {
 	const b = ev.target.closest("button[data-filter]");
 	if (!b) return;

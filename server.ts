@@ -2062,7 +2062,7 @@ async function sessionArtifactDir(sessionId: string): Promise<string | null> {
 // ---------- files (session `local://` artifacts + project files) ----------
 
 type FileSource = "plan" | "project";
-type FileKind = "markdown" | "image" | "file";
+type FileKind = "markdown" | "image" | "video" | "audio" | "pdf" | "file";
 interface FileEntry {
 	path: string;
 	mtime: number;
@@ -2071,7 +2071,6 @@ interface FileEntry {
 }
 
 const FILE_LIST_LIMIT = 3000;
-const FILE_RAW_MAX_BYTES = 50 * 1024 * 1024;
 const BINARY_SNIFF_BYTES = 8192;
 const IMAGE_TYPES: Record<string, string> = {
 	png: "image/png",
@@ -2084,10 +2083,27 @@ const IMAGE_TYPES: Record<string, string> = {
 	ico: "image/x-icon",
 	svg: "image/svg+xml",
 };
+/** Played or shown by the browser itself; served inline with their own type (Bun answers Range requests). */
+const MEDIA_TYPES: Record<string, { kind: "video" | "audio" | "pdf"; type: string }> = {
+	mp4: { kind: "video", type: "video/mp4" },
+	m4v: { kind: "video", type: "video/mp4" },
+	webm: { kind: "video", type: "video/webm" },
+	mov: { kind: "video", type: "video/quicktime" },
+	ogv: { kind: "video", type: "video/ogg" },
+	mp3: { kind: "audio", type: "audio/mpeg" },
+	m4a: { kind: "audio", type: "audio/mp4" },
+	aac: { kind: "audio", type: "audio/aac" },
+	wav: { kind: "audio", type: "audio/wav" },
+	ogg: { kind: "audio", type: "audio/ogg" },
+	oga: { kind: "audio", type: "audio/ogg" },
+	opus: { kind: "audio", type: "audio/ogg" },
+	flac: { kind: "audio", type: "audio/flac" },
+	pdf: { kind: "pdf", type: "application/pdf" },
+};
 
 const extOf = (name: string) => name.slice(name.lastIndexOf(".") + 1).toLowerCase();
 const fileKind = (name: string): FileKind =>
-	DOC_EXT_RE.test(name) ? "markdown" : IMAGE_TYPES[extOf(name)] ? "image" : "file";
+	DOC_EXT_RE.test(name) ? "markdown" : IMAGE_TYPES[extOf(name)] ? "image" : (MEDIA_TYPES[extOf(name)]?.kind ?? "file");
 
 /** `local://` files of the session (plan mode writes PLAN.md and friends here). */
 async function planDocsDir(host: Host): Promise<string | null> {
@@ -2200,7 +2216,7 @@ async function readFileView(instanceId: string, url: URL): Promise<Response> {
 	const r = await resolveHostFile(instanceId, url);
 	if (r instanceof Response) return r;
 	const base = { source: r.source, path: r.rel, mtime: r.mtime, size: r.size, kind: fileKind(r.rel) };
-	if (base.kind === "image") return json(base);
+	if (base.kind !== "markdown" && base.kind !== "file") return json(base);
 	const truncated = r.size > DOC_MAX_BYTES;
 	const bytes = new Uint8Array(await Bun.file(r.file).slice(0, DOC_MAX_BYTES).arrayBuffer());
 	if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return json({ ...base, binary: true });
@@ -2213,20 +2229,24 @@ async function readFileView(instanceId: string, url: URL): Promise<Response> {
 }
 
 /**
- * File bytes for <img> and downloads. Images keep their type; everything else downloads as an
- * attachment. The sandbox CSP and nosniff stop an SVG or HTML file from running script on this origin.
+ * File bytes for the viewer and downloads. Images and media keep their type and open inline (unless
+ * `download=1`); everything else downloads as an attachment. Bun.file streams from disk and answers
+ * Range requests, so large videos play and seek without being read into memory.
+ * The sandbox CSP and nosniff stop an SVG or HTML file from running script on this origin. PDFs go
+ * without it: browsers refuse to run their PDF viewer in a sandboxed document, and that viewer is
+ * isolated from this origin anyway.
  */
 async function readFileRaw(instanceId: string, url: URL): Promise<Response> {
 	const r = await resolveHostFile(instanceId, url);
 	if (r instanceof Response) return r;
-	if (r.size > FILE_RAW_MAX_BYTES) return json({ error: "파일이 너무 큽니다" }, 413);
-	const type = IMAGE_TYPES[extOf(r.rel)];
+	const ext = extOf(r.rel);
+	const type = IMAGE_TYPES[ext] ?? MEDIA_TYPES[ext]?.type;
 	const name = encodeURIComponent(path.basename(r.rel));
 	return new Response(Bun.file(r.file), {
 		headers: {
 			"Content-Type": type ?? "application/octet-stream",
 			"Content-Disposition": `${type && url.searchParams.get("download") !== "1" ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
-			"Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+			...(ext === "pdf" ? {} : { "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'" }),
 			"X-Content-Type-Options": "nosniff",
 			"Cache-Control": "private, no-cache",
 		},
