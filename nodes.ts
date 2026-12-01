@@ -4,17 +4,25 @@
  * (start/stop a session, make a join link, ask for screen permissions). The sessions themselves
  * join this server's relay, so the dashboard opens them like local ones.
  *
+ * The dashboard's omp extensions run in those sessions too: the agent serves them a loopback
+ * stand-in for `/internal/*` that forwards to `/node/internal/*` here, and points the sessions at
+ * this server's auth-broker (`/node/broker/<key>/*`) so they use the same logins.
+ *
  * Auth: one shared node token (`data/node-token`, `Authorization: Bearer`), separate from the
  * dashboard login so an install command never grants dashboard access.
  */
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { brokerPathKey } from "./broker";
 
 const DATA_DIR = path.resolve(import.meta.dir, "data");
 const TOKEN_FILE = path.join(DATA_DIR, "node-token");
 const NODES_FILE = path.join(DATA_DIR, "nodes.json");
 const AGENT_PATH = path.resolve(import.meta.dir, "node-agent", "agent.ts");
+/** Extensions the agent installs for the sessions it starts (the same files this server's sessions load). */
+const EXTENSION_DIR = path.resolve(import.meta.dir, "omp-extension");
+const NODE_EXTENSIONS = ["activity.ts", "plan-review.ts"];
 /** A node that has not synced for this long is offline and its sessions are hidden. */
 const NODE_OFFLINE_MS = 15_000;
 const COMMAND_TIMEOUT_MS = 20_000;
@@ -50,25 +58,37 @@ interface NodeInfo {
 	lastSeen: number;
 }
 
-/** What every agent is told to converge on. */
+/** What every agent is told to converge on, and what it may reach through this server. */
 export interface NodeTargets {
 	ompVersion: () => Promise<string | null>;
 	/** Restart sessions on the old omp once idle (the dashboard's own setting). */
 	autoRestart: () => boolean;
+	/** Handles an extension's `/internal/*` call made on a node (pathname already rewritten). */
+	internal: (req: Request, pathname: string) => Promise<Response>;
+	/** Forwards a request to this server's auth-broker. */
+	broker: (req: Request, rest: string, search: string) => Promise<Response>;
+	brokerToken: () => Promise<string | null>;
 }
 
-let agentHashCache: { mtimeMs: number; hash: string } | null = null;
-async function agentHash(): Promise<string> {
-	const { mtimeMs } = await fs.stat(AGENT_PATH);
-	if (agentHashCache?.mtimeMs !== mtimeMs) {
-		agentHashCache = { mtimeMs, hash: crypto.createHash("sha256").update(await fs.readFile(AGENT_PATH)).digest("hex") };
-	}
-	return agentHashCache.hash;
+const fileHashCache = new Map<string, { mtimeMs: number; hash: string }>();
+async function fileHash(file: string): Promise<string> {
+	const { mtimeMs } = await fs.stat(file);
+	const cached = fileHashCache.get(file);
+	if (cached?.mtimeMs === mtimeMs) return cached.hash;
+	const hash = crypto.createHash("sha256").update(await fs.readFile(file)).digest("hex");
+	fileHashCache.set(file, { mtimeMs, hash });
+	return hash;
+}
+const agentHash = () => fileHash(AGENT_PATH);
+/** One hash over the extensions an agent installs: it fetches them again when this changes. */
+async function extensionsHash(): Promise<string> {
+	const parts = await Promise.all(NODE_EXTENSIONS.map(name => fileHash(path.join(EXTENSION_DIR, name))));
+	return crypto.createHash("sha256").update(parts.join(":")).digest("hex");
 }
 
 interface NodeCommand {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload";
 	[key: string]: unknown;
 }
 
@@ -179,9 +199,16 @@ async function sync(req: Request, targets: NodeTargets): Promise<Response> {
 	}
 	syncTasks(info, body);
 	const commands = state.queue.splice(0);
+	const broker = await targets.brokerToken();
 	return Response.json({
 		commands,
-		target: { ompVersion: await targets.ompVersion(), agentHash: await agentHash(), autoRestart: targets.autoRestart() },
+		target: {
+			ompVersion: await targets.ompVersion(),
+			agentHash: await agentHash(),
+			autoRestart: targets.autoRestart(),
+			extensions: { files: NODE_EXTENSIONS, hash: await extensionsHash() },
+			broker: broker ? { path: `/node/broker/${brokerPathKey(await nodeToken())}`, token: broker } : null,
+		},
 	});
 }
 
@@ -206,6 +233,97 @@ export function remoteHosts(): (RemoteHost & { node: { id: string; name: string 
 	return [...nodes.values()]
 		.filter(online)
 		.flatMap(n => n.hosts.map(h => ({ ...h, node: { id: n.info.id, name: n.info.name } })));
+}
+
+// ---------- file bytes from a node: the agent posts them here in chunks ----------
+
+/** An upload whose agent stops sending for this long is given up. */
+const UPLOAD_IDLE_MS = 60_000;
+
+interface Upload {
+	writer: WritableStreamDefaultWriter<Uint8Array>;
+	/** Next byte offset expected; chunks arrive in order (the agent waits for each). */
+	next: number;
+	end: number;
+	cancelled: boolean;
+	timer: Timer;
+}
+const uploads = new Map<string, Upload>();
+
+function closeUpload(id: string, error?: string): void {
+	const u = uploads.get(id);
+	if (!u) return;
+	uploads.delete(id);
+	clearTimeout(u.timer);
+	(error ? u.writer.abort(new Error(error)) : u.writer.close()).catch(() => {});
+}
+
+/**
+ * Streams bytes `start..end` (inclusive; whole file when unset) of a session's file from a node.
+ * Resolves once the agent has found the file, with its total size and the range it sends.
+ */
+export async function nodeFileStream(
+	nodeId: string,
+	args: { instanceId: string; source: string; path: string; start?: number; end?: number },
+): Promise<{ ok: true; stream: ReadableStream<Uint8Array>; total: number; start: number; end: number } | { ok: false; error: string }> {
+	const id = crypto.randomUUID();
+	const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+	// Chunks can arrive before the agent's answer does: expect the first one at the requested start.
+	const upload: Upload = { writer: writable.getWriter(), next: Math.max(0, Math.floor(args.start ?? 0)), end: -1, cancelled: false, timer: setTimeout(() => closeUpload(id, "시간 초과"), UPLOAD_IDLE_MS) };
+	uploads.set(id, upload);
+	const r = await nodeCommand(nodeId, "upload", { ...args, uploadId: id });
+	const d = r.ok && r.data && typeof r.data === "object" ? (r.data as Record<string, unknown>) : null;
+	if (!r.ok || !d || typeof d.total !== "number" || typeof d.start !== "number" || typeof d.end !== "number") {
+		closeUpload(id, "실패");
+		return { ok: false, error: r.ok ? "파일 정보를 받지 못했습니다" : r.error };
+	}
+	upload.end = d.end;
+	// Empty, or every chunk already came in while the answer was on its way.
+	if (d.end < d.start || upload.next > d.end) closeUpload(id);
+	const reader = readable.getReader();
+	return {
+		ok: true,
+		stream: new ReadableStream<Uint8Array>({
+			async pull(controller) {
+				const { value, done } = await reader.read();
+				if (done) controller.close();
+				else controller.enqueue(value);
+			},
+			// The viewer went away (closed, or a video seeked elsewhere): the agent's next chunk gets 410.
+			cancel() {
+				upload.cancelled = true;
+				closeUpload(id, "취소됨");
+				reader.cancel().catch(() => {});
+			},
+		}),
+		total: d.total,
+		start: d.start,
+		end: d.end,
+	};
+}
+
+/** One chunk at `X-Offset` from the agent; the last one closes the stream. */
+async function receiveChunk(req: Request, id: string): Promise<Response> {
+	const u = uploads.get(id);
+	if (!u || u.cancelled) return Response.json({ error: "closed" }, { status: 410 });
+	const offset = Number(req.headers.get("x-offset"));
+	const bytes = new Uint8Array(await req.arrayBuffer());
+	if (offset !== u.next) {
+		closeUpload(id, "순서가 맞지 않습니다");
+		return Response.json({ error: "out of order" }, { status: 409 });
+	}
+	clearTimeout(u.timer);
+	u.timer = setTimeout(() => closeUpload(id, "시간 초과"), UPLOAD_IDLE_MS);
+	try {
+		await u.writer.ready;
+		await u.writer.write(bytes);
+	} catch {
+		closeUpload(id);
+		return Response.json({ error: "closed" }, { status: 410 });
+	}
+	u.next = offset + bytes.length;
+	if (u.end >= 0 && u.next > u.end) closeUpload(id);
+	return Response.json({ ok: true });
 }
 
 export function remoteHost(instanceId: string, sessionId?: string | null) {
@@ -454,7 +572,23 @@ const shq = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 /** `/node/*` endpoints used by agents (and the installer). Returns null for other paths. */
 export async function handleNodeEndpoint(req: Request, pathname: string, baseUrl: string, targets: NodeTargets): Promise<Response | null> {
 	if (!pathname.startsWith("/node/")) return null;
+	// The broker has its own bearer token (the client sends it); the path key gates the proxy itself.
+	const brokerPath = /^\/node\/broker\/([^/]+)(\/.*)$/.exec(pathname);
+	if (brokerPath) {
+		const given = Buffer.from(brokerPath[1]!);
+		const expected = Buffer.from(brokerPathKey(await nodeToken()));
+		if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return Response.json({ error: "인증이 필요합니다" }, { status: 401 });
+		return await targets.broker(req, brokerPath[2]!, new URL(req.url).search);
+	}
 	if (!(await authorized(req))) return Response.json({ error: "인증이 필요합니다" }, { status: 401 });
+	if (pathname.startsWith("/node/internal/")) return await targets.internal(req, pathname.slice("/node".length));
+	const extension = /^\/node\/extension\/([\w.-]+)$/.exec(pathname);
+	if (extension && req.method === "GET") {
+		if (!NODE_EXTENSIONS.includes(extension[1]!)) return Response.json({ error: "찾을 수 없습니다" }, { status: 404 });
+		return new Response(Bun.file(path.join(EXTENSION_DIR, extension[1]!)), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+	}
+	const upload = /^\/node\/upload\/([0-9a-f-]{36})$/.exec(pathname);
+	if (upload && req.method === "POST") return await receiveChunk(req, upload[1]!);
 	if (pathname === "/node/sync" && req.method === "POST") return await sync(req, targets);
 	if (pathname === "/node/agent.ts" && req.method === "GET") {
 		return new Response(Bun.file(AGENT_PATH), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });

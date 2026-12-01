@@ -28,6 +28,7 @@ import {
 	forgetNode,
 	handleNodeEndpoint,
 	nodeCommand,
+	nodeFileStream,
 	nodeOnline,
 	nodesStatus,
 	remoteComputers,
@@ -37,8 +38,12 @@ import {
 	rotateNodeToken,
 	startRemoteTask,
 } from "./nodes";
+import { brokerToken, proxyBroker, startBroker } from "./broker";
 import { ompVersion, releaseNotes, startUpdate, updateStatus } from "./update";
 import { botAbort, botNotify, botPair, botReset, botSend, botSettings, botStatus, botUnlink, startBot } from "./bot";
+
+/** Bun's default (10 s) cuts long polls and the auth-broker's event stream (keepalive every 20 s). */
+const SERVER_IDLE_TIMEOUT_S = 120;
 
 const PORT = Number(process.env.PORT || 7470);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -288,6 +293,19 @@ async function allHosts(): Promise<Host[]> {
 	return [...(await listHosts()), ...(remoteHosts() as unknown as Host[])];
 }
 
+async function findHost(instanceId: string): Promise<Host | undefined> {
+	return (await allHosts()).find(h => h.instanceId === instanceId);
+}
+
+/** A remote session can be restarted by its computer's agent when it runs in that agent's tmux. */
+const canRestart = (h: Host) => (h.node ? !!h.tmux : !!h.restartable);
+
+async function restartAny(host: Host, reason: string): Promise<void> {
+	if (!host.node) return await restartHost(host, reason);
+	const r = await nodeCommand(host.node.id, "restart", { instanceId: host.instanceId });
+	if (!r.ok) throw new Error(r.error);
+}
+
 interface ModelInfo {
 	selector: string;
 	provider: string;
@@ -442,8 +460,8 @@ async function hostLink(host: { instanceId: string; node?: { id: string } }, acc
 	return { ...publicLink(url), access, generation };
 }
 
-/** Remote sessions support joining and stopping; file browsing, rename and restart stay local-only. */
-async function remoteHostAction(host: { instanceId: string; node: { id: string } }, action: string, req: Request): Promise<Response> {
+/** Remote sessions: joining, stopping and files go to the computer's agent; the rest is shared with local sessions. */
+async function remoteHostAction(host: Host & { node: { id: string } }, action: string, req: Request, url: URL): Promise<Response> {
 	if (action === "link") {
 		const body = await readJsonBody(req);
 		const link = await hostLink(host, body.access === "view" ? "view" : "control");
@@ -453,6 +471,13 @@ async function remoteHostAction(host: { instanceId: string; node: { id: string }
 		const r = await nodeCommand(host.node.id, "stop", { instanceId: host.instanceId });
 		return r.ok ? json({ ok: true }) : json({ error: r.error }, 502);
 	}
+	if (action === "files") return await remoteFiles(host);
+	if (action === "file") return await remoteFileView(host, url);
+	if (action === "raw") return await remoteFileRaw(host, req, url);
+	if (action === "restart") return await restartHostNow(host.instanceId);
+	if (action === "rename") return await renameHost(host.instanceId, req);
+	if (action === "model") return await changeModel(host.instanceId, req);
+	if (action === "plan-review") return req.method === "GET" ? await planReviewForHost(host.instanceId) : await answerPlanReview(host.instanceId, req);
 	return json({ error: "원격 컴퓨터의 세션에서는 지원하지 않는 기능입니다" }, 400);
 }
 
@@ -716,7 +741,7 @@ function sendControl(sessionId: string, change: Omit<SessionControl, "id">): Pro
  * reads the session's saved account choice as it starts.
  */
 async function changeModel(instanceId: string, req: Request): Promise<Response> {
-	const host = (await listHosts()).find(h => h.instanceId === instanceId);
+	const host = await findHost(instanceId);
 	if (!host) return json({ error: "호스트를 찾을 수 없습니다" }, 404);
 	const control = activityOf(host)?.control ?? 0;
 	const body = await readJsonBody(req);
@@ -740,7 +765,7 @@ async function changeModel(instanceId: string, req: Request): Promise<Response> 
 	}
 	const needsRestart = hasAccounts && control < 2;
 	if (needsRestart) {
-		if (!host.restartable) return json({ error: "tmux 밖에서 실행 중이라 다시 시작할 수 없습니다" }, 409);
+		if (!canRestart(host)) return json({ error: "tmux 밖에서 실행 중이라 다시 시작할 수 없습니다" }, 409);
 		if (!isIdle(host)) {
 			const bg = backgroundWork(host);
 			return json({ error: bg
@@ -761,7 +786,7 @@ async function changeModel(instanceId: string, req: Request): Promise<Response> 
 	if (hasAccounts) await rememberAccounts(accounts, host.cwd, host.sessionId);
 	if (!needsRestart) return json({ ok: true });
 	try {
-		await restartHost(host, "대시보드에서 계정 변경");
+		await restartAny(host, "대시보드에서 계정 변경");
 	} catch (err) {
 		return json({ error: `다시 시작하지 못했습니다: ${err instanceof Error ? err.message : String(err)}` }, 502);
 	}
@@ -1006,23 +1031,27 @@ async function renameHost(instanceId: string, req: Request): Promise<Response> {
 	if (/[\r\n\t]/.test(title) || title.length > TITLE_MAX) {
 		return json({ error: `제목은 한 줄, ${TITLE_MAX}자 이하여야 합니다` }, 400);
 	}
-	const host = (await listHosts()).find(h => h.instanceId === instanceId);
+	const host = await findHost(instanceId);
 	if (!host) return json({ error: "호스트를 찾을 수 없습니다" }, 404);
 	// Typing a command only needs a quiet composer; background subagents do not mind.
 	if (host.busy !== false || host.inputRequired) return json({ error: "작업 중인 세션은 제목을 바꿀 수 없습니다. 쉬고 있을 때 다시 시도하세요" }, 409);
-	const pane = await tmuxPaneForPid(host.pid, await tmuxPanes());
-	if (!pane) return json({ error: "tmux 밖에서 실행 중이라 제목을 바꿀 수 없습니다" }, 409);
-	const typed = await composerText(pane.paneId);
-	if (typed === null) return json({ error: "세션 입력창을 찾을 수 없습니다 (다른 화면이 열려 있을 수 있습니다)" }, 409);
-	if (typed) return json({ error: "터미널 입력창에 작성 중인 내용이 있어 제목을 바꿀 수 없습니다" }, 409);
-
-	await tmux(["send-keys", "-t", pane.paneId, "-l", `/rename ${title}`]);
-	await tmux(["send-keys", "-t", pane.paneId, "Enter"]);
+	if (host.node) {
+		const r = await nodeCommand(host.node.id, "rename", { instanceId, title });
+		if (!r.ok) return json({ error: r.error }, 409);
+	} else {
+		const pane = await tmuxPaneForPid(host.pid, await tmuxPanes());
+		if (!pane) return json({ error: "tmux 밖에서 실행 중이라 제목을 바꿀 수 없습니다" }, 409);
+		const typed = await composerText(pane.paneId);
+		if (typed === null) return json({ error: "세션 입력창을 찾을 수 없습니다 (다른 화면이 열려 있을 수 있습니다)" }, 409);
+		if (typed) return json({ error: "터미널 입력창에 작성 중인 내용이 있어 제목을 바꿀 수 없습니다" }, 409);
+		await tmux(["send-keys", "-t", pane.paneId, "-l", `/rename ${title}`]);
+		await tmux(["send-keys", "-t", pane.paneId, "Enter"]);
+	}
 	// omp may prefix a generated card (`<icon> CODE: `), so wait for any change rather than an exact match.
 	const deadline = Date.now() + RENAME_WAIT_MS;
 	while (Date.now() < deadline) {
 		await Bun.sleep(1000);
-		const now = (await listHosts()).find(h => h.instanceId === instanceId);
+		const now = await findHost(instanceId);
 		if (now && now.sessionName !== host.sessionName && now.sessionName?.includes(title)) {
 			return json({ ok: true, sessionName: now.sessionName });
 		}
@@ -1031,15 +1060,15 @@ async function renameHost(instanceId: string, req: Request): Promise<Response> {
 }
 
 async function restartHostNow(instanceId: string): Promise<Response> {
-	const host = (await listHosts()).find(h => h.instanceId === instanceId);
+	const host = await findHost(instanceId);
 	if (!host) return json({ error: "호스트를 찾을 수 없습니다" }, 404);
-	if (!host.restartable) return json({ error: "tmux 밖에서 실행 중이라 재시작할 수 없습니다" }, 409);
+	if (!canRestart(host)) return json({ error: "tmux 밖에서 실행 중이라 재시작할 수 없습니다" }, 409);
 	if (!isIdle(host)) {
 		const bg = backgroundWork(host);
 		return json({ error: bg ? `서브에이전트 등 백그라운드 작업 ${bg}개가 아직 진행 중이라 재시작할 수 없습니다` : "작업 중인 세션은 재시작할 수 없습니다. 쉬고 있을 때 다시 시도하세요" }, 409);
 	}
 	try {
-		await restartHost(host, "수동 요청");
+		await restartAny(host, "수동 요청");
 	} catch (err) {
 		return json({ error: `재시작 실패: ${err instanceof Error ? err.message : String(err)}` }, 502);
 	}
@@ -1203,11 +1232,11 @@ async function readSessionTail(h: Host, count: number): Promise<string> {
 
 /** Hands the session a message: through its extension (queued after current work), else typed into tmux. */
 async function sendToSession(h: Host, text: string): Promise<Response> {
-	if (h.node) return json({ error: "원격 컴퓨터 세션에는 대시보드 화면(접속)에서 보내세요" }, 409);
 	if ((activityOf(h)?.control ?? 0) >= 3) {
 		const r = await sendControl(h.sessionId, { prompt: text });
 		return r.ok ? json({ ok: true, delivered: h.busy ? "작업이 끝나면 이어서 처리됩니다" : "보냈습니다" }) : json({ error: r.error }, 502);
 	}
+	if (h.node) return json({ error: "이 원격 세션은 다시 시작해야 대시보드에서 지시를 받을 수 있습니다" }, 409);
 	if (h.busy !== false || h.inputRequired) return json({ error: "이 세션은 작업 중이라 끝난 뒤 보낼 수 있습니다" }, 409);
 	const pane = await tmuxPaneForPid(h.pid, await tmuxPanes());
 	if (!pane) return json({ error: "tmux 밖에서 실행 중이라 보낼 수 없습니다" }, 409);
@@ -1298,8 +1327,11 @@ async function botTool(action: string, b: Record<string, any>): Promise<Response
 	}
 }
 
-async function handleInternal(req: Request, server: Server, pathname: string): Promise<Response> {
-	if (!internalAuthorized(server, req)) return json({ error: "forbidden" }, 403);
+/** Extension calls a node may relay (see nodes.ts): session state, controls and plan reviews, nothing else. */
+const NODE_INTERNAL_RE = /^\/internal\/(session-activity|session-accounts|model-unavailable|session-control\/|plan-review)/;
+
+async function handleInternal(req: Request, server: Server, pathname: string, fromNode = false): Promise<Response> {
+	if (fromNode ? !NODE_INTERNAL_RE.test(pathname) : !internalAuthorized(server, req)) return json({ error: "forbidden" }, 403);
 	const botAction = /^\/internal\/bot\/([a-z.]+)$/.exec(pathname);
 	if (botAction && req.method === "POST") {
 		try {
@@ -1395,12 +1427,13 @@ async function handleInternal(req: Request, server: Server, pathname: string): P
 				options: Array.isArray(b.options) ? (b.options as PlanReview["options"]) : [],
 				tiers: Array.isArray(b.tiers) ? (b.tiers as PlanReview["tiers"]) : [],
 				createdAt: Date.now(),
-				pid: typeof b.pid === "number" && Number.isInteger(b.pid) && b.pid > 0 ? b.pid : null,
+				// A remote session's pid is on its own computer: its review ends with the session instead.
+				pid: !fromNode && typeof b.pid === "number" && Number.isInteger(b.pid) && b.pid > 0 ? b.pid : null,
 				answer: null,
 				answerWaiters: new Set(),
 				resultWaiter: null,
 			});
-			const host = (await listHosts().catch(() => [] as Host[])).find(h => h.sessionId === b.sessionId);
+			const host = (await allHosts().catch(() => [] as Host[])).find(h => h.sessionId === b.sessionId);
 			notify("plan", b.sessionId, host, `플랜 승인 필요 · ${host ? hostName(host) : String(b.title)}`,
 				"대시보드에서 플랜을 확인하고 승인하거나 수정을 요청하세요.");
 		}
@@ -1442,9 +1475,18 @@ async function handleInternal(req: Request, server: Server, pathname: string): P
 	return json({ error: "not found" }, 404);
 }
 
-/** Plan file text: `local://` paths live in the session's artifact dir. */
+/** Plan file text: `local://` paths live in the session's artifact dir (on its own computer for a remote session). */
 async function readPlanText(review: PlanReview): Promise<string> {
 	let file = review.planFilePath;
+	const host = (await allHosts().catch(() => [] as Host[])).find(h => h.sessionId === review.sessionId);
+	if (host?.node) {
+		const local = file.startsWith("local://");
+		const rel = local ? file.slice("local://".length) : path.isAbsolute(file) ? path.relative(host.cwd, file) : "";
+		if (!rel || rel.startsWith("..") || !DOC_EXT_RE.test(rel)) return "";
+		const r = await nodeCommand(host.node.id, "file", { instanceId: host.instanceId, source: local ? "plan" : "project", path: rel, text: true });
+		const text = r.ok && r.data && typeof r.data === "object" ? (r.data as { text?: unknown }).text : null;
+		return typeof text === "string" ? text : "";
+	}
 	if (file.startsWith("local://")) {
 		const dir = await sessionArtifactDir(review.sessionId);
 		if (!dir) return "";
@@ -1460,7 +1502,7 @@ async function readPlanHtml(review: PlanReview): Promise<string> {
 }
 
 async function planReviewForHost(instanceId: string): Promise<Response> {
-	const host = (await listHosts()).find(h => h.instanceId === instanceId);
+	const host = await findHost(instanceId);
 	if (!host) return json({ error: "호스트를 찾을 수 없습니다" }, 404);
 	const review = openReviewFor(host.sessionId);
 	if (!review) return json({ error: "승인 대기 중인 플랜이 없습니다" }, 404);
@@ -1469,7 +1511,7 @@ async function planReviewForHost(instanceId: string): Promise<Response> {
 }
 
 async function answerPlanReview(instanceId: string, req: Request): Promise<Response> {
-	const host = (await listHosts()).find(h => h.instanceId === instanceId);
+	const host = await findHost(instanceId);
 	if (!host) return json({ error: "호스트를 찾을 수 없습니다" }, 404);
 	const b = await readJsonBody(req);
 	const review = openReviewFor(host.sessionId);
@@ -1777,6 +1819,7 @@ function startHttps(): void {
 			hostname: HOST,
 			port: relaySettings.httpsPort,
 			tls: { cert: tlsCert.certPem, key: tlsCert.keyPem },
+			idleTimeout: SERVER_IDLE_TIMEOUT_S,
 			fetch: handle,
 			websocket: relayWebsocket,
 		});
@@ -1926,11 +1969,12 @@ async function createSession(req: Request): Promise<Response> {
 	if (model && !MODEL_RE.test(model)) return json({ error: "model 형식이 올바르지 않습니다" }, 400);
 	const thinking = typeof body.thinking === "string" ? body.thinking.trim() : "";
 	if (thinking && !THINKING_LEVELS.has(thinking)) return json({ error: "thinking 값이 올바르지 않습니다" }, 400);
-	// Accounts are this server's logins; a remote computer uses its own.
-	const accounts = nodeId ? {} : await validAccountChoice(body.accounts);
+	// Accounts are this server's logins; sessions the dashboard starts on a remote computer use them
+	// too (through this server's auth-broker).
+	const accounts = await validAccountChoice(body.accounts);
 	if (typeof accounts === "string") return json({ error: accounts }, 400);
 	// The accounts the new session pins: the ones picked here over the folder's remembered choice.
-	const denied = accountBlockError(accounts) || (!nodeId && model && modelAccessError(model, { ...accountsFor("", cwd), ...accounts }));
+	const denied = accountBlockError(accounts) || (model && modelAccessError(model, { ...(nodeId ? {} : accountsFor("", cwd)), ...accounts }));
 	if (denied) return json({ error: denied }, 400);
 
 	const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
@@ -1940,8 +1984,11 @@ async function createSession(req: Request): Promise<Response> {
 		if (!nodeOnline(nodeId)) return json({ error: "원격 컴퓨터가 연결되어 있지 않습니다" }, 409);
 		const tmux = TMUX_PREFIX + Date.now().toString(36);
 		const r = await nodeCommand(nodeId, "new", { tmux, cwd, model, thinking, prompt, createDir: body.createDir === true });
-		if (r.ok) return json({ ...(r.data && typeof r.data === "object" ? r.data : {}), tmux, node: nodeId }, 201);
-		return json({ error: r.error, ...(r.code ? { code: r.code, cwd } : {}) }, r.code === "cwd_missing" ? 409 : 502);
+		if (!r.ok) return json({ error: r.error, ...(r.code ? { code: r.code, cwd } : {}) }, r.code === "cwd_missing" ? 409 : 502);
+		const data = r.data && typeof r.data === "object" ? (r.data as Record<string, unknown>) : {};
+		// Keyed by the absolute folder the agent resolved (`~` expanded), as the session's extension asks.
+		if (Object.keys(accounts).length && typeof data.cwd === "string") await rememberAccounts(accounts, data.cwd);
+		return json({ ...data, tmux, node: nodeId }, 201);
 	}
 
 	// Validate everything else first so a rejected request never leaves a directory behind.
@@ -2356,6 +2403,74 @@ async function readFileRaw(instanceId: string, url: URL): Promise<Response> {
 	});
 }
 
+// ---------- files of a remote session: read by its computer's agent ----------
+
+function remoteFileArgs(url: URL): { source: FileSource; path: string } | Response {
+	const source = url.searchParams.get("source");
+	const rel = url.searchParams.get("path") ?? "";
+	if (source !== "plan" && source !== "project") return json({ error: "파일 위치가 올바르지 않습니다" }, 400);
+	if (!rel || path.isAbsolute(rel)) return json({ error: "파일 경로가 올바르지 않습니다" }, 400);
+	return { source, path: rel };
+}
+
+async function remoteFiles(host: Host & { node: { id: string } }): Promise<Response> {
+	const r = await nodeCommand(host.node.id, "files", { instanceId: host.instanceId });
+	if (!r.ok) return json({ error: r.error }, 502);
+	const d = (r.data && typeof r.data === "object" ? r.data : {}) as Record<string, unknown>;
+	const entries = (list: unknown): FileEntry[] =>
+		(Array.isArray(list) ? list : []).flatMap(e => {
+			const p = e && typeof e.path === "string" ? e.path : "";
+			return p ? [{ path: p, mtime: Number(e.mtime) || 0, size: Number(e.size) || 0, kind: fileKind(p) }] : [];
+		});
+	return json({ root: typeof d.root === "string" ? d.root : host.cwd, session: entries(d.session), project: entries(d.project), projectTruncated: d.projectTruncated === true });
+}
+
+async function remoteFileView(host: Host & { node: { id: string } }, url: URL): Promise<Response> {
+	const args = remoteFileArgs(url);
+	if (args instanceof Response) return args;
+	const kind = fileKind(args.path);
+	const wantsText = kind === "markdown" || kind === "file";
+	const r = await nodeCommand(host.node.id, "file", { instanceId: host.instanceId, ...args, text: wantsText });
+	if (!r.ok) return json({ error: r.error }, r.code === "not_found" ? 404 : 502);
+	const d = (r.data && typeof r.data === "object" ? r.data : {}) as { size?: number; mtime?: number; binary?: boolean; truncated?: boolean; text?: string };
+	const base = { source: args.source, path: args.path, mtime: d.mtime ?? 0, size: d.size ?? 0, kind };
+	if (!wantsText) return json(base);
+	if (d.binary) return json({ ...base, binary: true });
+	const text = typeof d.text === "string" ? d.text : "";
+	const truncated = d.truncated === true;
+	if (kind === "markdown") return json({ ...base, truncated, html: Bun.markdown.html(text, { noHtmlBlocks: true, noHtmlSpans: true }) });
+	return json({ ...base, truncated, text });
+}
+
+/** Like readFileRaw, with the bytes streamed from the remote computer; a `Range` request gets just that part. */
+async function remoteFileRaw(host: Host & { node: { id: string } }, req: Request, url: URL): Promise<Response> {
+	const args = remoteFileArgs(url);
+	if (args instanceof Response) return args;
+	const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.get("range") ?? "");
+	const r = await nodeFileStream(host.node.id, {
+		instanceId: host.instanceId,
+		...args,
+		...(range ? { start: Number(range[1]), ...(range[2] ? { end: Number(range[2]) } : {}) } : {}),
+	});
+	if (!r.ok) return json({ error: r.error }, 502);
+	const ext = extOf(args.path);
+	const type = IMAGE_TYPES[ext] ?? MEDIA_TYPES[ext]?.type;
+	const name = encodeURIComponent(path.basename(args.path));
+	return new Response(r.stream, {
+		status: range ? 206 : 200,
+		headers: {
+			"Content-Type": type ?? "application/octet-stream",
+			"Content-Disposition": `${type && url.searchParams.get("download") !== "1" ? "inline" : "attachment"}; filename*=UTF-8''${name}`,
+			"Content-Length": String(Math.max(0, r.end - r.start + 1)),
+			"Accept-Ranges": "bytes",
+			...(range ? { "Content-Range": `bytes ${r.start}-${r.end}/${r.total}` } : {}),
+			...(ext === "pdf" ? {} : { "Content-Security-Policy": "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'" }),
+			"X-Content-Type-Options": "nosniff",
+			"Cache-Control": "private, no-cache",
+		},
+	});
+}
+
 async function listDirs(url: URL): Promise<Response> {
 	const requested = url.searchParams.get("path") || DIRS_ROOT;
 	if (!path.isAbsolute(requested)) return json({ error: "허용되지 않은 경로입니다" }, 400);
@@ -2390,6 +2505,9 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 	const nodeResponse = await handleNodeEndpoint(req, pathname, publicBaseUrl(url), {
 		ompVersion: cachedOmpVersion,
 		autoRestart: () => applySettings.autoRestart,
+		internal: (nodeReq, internalPath) => handleInternal(nodeReq, server, internalPath, true),
+		broker: proxyBroker,
+		brokerToken,
 	});
 	if (nodeResponse) return nodeResponse;
 
@@ -2444,30 +2562,28 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 
 	try {
 		if (pathname === "/api/hosts" && method === "GET") {
-			const hosts = await listHosts();
+			const hosts = await allHosts();
 			// Drop reviews whose session is gone (process exited without a resolved event).
 			const live = new Set(hosts.map(h => h.sessionId));
 			for (const r of [...planReviews.values()]) if (!live.has(r.sessionId)) closeReview(r.reviewId);
 			for (const id of sessionActivity.keys()) if (!live.has(id)) sessionActivity.delete(id);
 			for (const id of controls.keys()) if (!live.has(id) && !controls.get(id)!.poller) controls.delete(id);
 			return json({
-				hosts: [
-					...hosts.map(h => {
-						const r = openReviewFor(h.sessionId);
-						const bg = activityOf(h);
-						const withBg = {
-							...h,
-							...(bg?.running.length || bg?.queued ? { background: { running: bg.running, queued: bg.queued } } : {}),
-							thinking: bg?.thinking ?? null,
-							modelControl: (bg?.control ?? 0) >= 1,
-							accountControl: (bg?.control ?? 0) >= 2,
-							accounts: bg?.accounts ?? {},
-							accountChoice: bg?.chosen ?? {},
-						};
-						return r ? { ...withBg, planReview: { reviewId: r.reviewId, title: r.title, createdAt: r.createdAt } } : withBg;
-					}),
-					...remoteHosts(),
-				],
+				hosts: hosts.map(h => {
+					const r = openReviewFor(h.sessionId);
+					const bg = activityOf(h);
+					const withBg = {
+						...h,
+						...(bg?.running.length || bg?.queued ? { background: { running: bg.running, queued: bg.queued } } : {}),
+						thinking: bg?.thinking ?? null,
+						modelControl: (bg?.control ?? 0) >= 1,
+						accountControl: (bg?.control ?? 0) >= 2,
+						accounts: bg?.accounts ?? {},
+						accountChoice: bg?.chosen ?? {},
+						restartable: canRestart(h),
+					};
+					return r ? { ...withBg, planReview: { reviewId: r.reviewId, title: r.title, createdAt: r.createdAt } } : withBg;
+				}),
 				latestNotificationAt: notifications[0]?.ts ?? 0,
 			});
 		}
@@ -2606,7 +2722,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			// refreshed yet still holds the old one, so fall back to the stable session id it also sends.
 			const sid = url.searchParams.get("sid");
 			const remote = remoteHost(instanceId, sid);
-			if (remote) return await remoteHostAction(remote, m[2]!, req);
+			if (remote) return await remoteHostAction(remote as unknown as Host & { node: { id: string } }, m[2]!, req, url);
 			if (sid && SESSION_ID_RE.test(sid)) {
 				const hosts = await listHosts();
 				if (!hosts.some(h => h.instanceId === instanceId)) {
@@ -2629,7 +2745,8 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 	return json({ error: "찾을 수 없습니다" }, 404);
 }
 
-Bun.serve({ hostname: HOST, port: PORT, fetch: handle, websocket: relayWebsocket });
+Bun.serve({ hostname: HOST, port: PORT, idleTimeout: SERVER_IDLE_TIMEOUT_S, fetch: handle, websocket: relayWebsocket });
+startBroker(OMP_BIN!);
 startHttps();
 renewIfDue();
 setInterval(renewIfDue, RENEW_CHECK_MS);

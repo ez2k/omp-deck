@@ -1095,7 +1095,7 @@ function hostRow(h) {
 		),
 		el("div", { class: "title-row" },
 			el("div", { class: "card-title", title: hostName(h) }, hostName(h), el("span", { class: "gen" }, `gen ${h.generation}`)),
-			!h.node && el("button", { type: "button", class: "ghost rename", title: h.restartable ? "제목 바꾸기" : "tmux 밖에서 실행 중이라 바꿀 수 없습니다",
+			el("button", { type: "button", class: "ghost rename", title: h.restartable ? "제목 바꾸기" : "tmux 밖에서 실행 중이라 바꿀 수 없습니다",
 				disabled: !h.restartable, "aria-label": "제목 바꾸기", onclick: () => renameHost(h) }, icon("pencil")),
 		),
 		el("div", { class: "meta" },
@@ -1115,7 +1115,7 @@ function hostRow(h) {
 		el("div", { class: "actions" },
 			el("button", { class: "primary grow", disabled: isView, onclick: () => openHost(h, "control") }, icon("play"), "접속"),
 			el("button", { class: "grow", onclick: () => openHost(h, "view") }, icon("eye"), "보기"),
-			el("button", { class: "sq", title: h.node ? "원격 컴퓨터의 파일은 볼 수 없습니다" : "파일", "aria-label": "파일", disabled: !!h.node, onclick: () => openDocs(h) }, icon("folder")),
+			el("button", { class: "sq", title: "파일", "aria-label": "파일", onclick: () => openDocs(h) }, icon("folder")),
 			el("button", { class: "sq", title: "링크 복사", "aria-label": "링크 복사", onclick: () => copyLink(h) }, icon("link")),
 			el("button", { class: "sq danger", title: "세션 종료", "aria-label": "세션 종료", onclick: () => stopHost(h) }, icon("power")),
 		),
@@ -1284,10 +1284,8 @@ $("new-session").addEventListener("submit", async ev => {
 	const prompt = String(fd.get("prompt") || "").trim();
 	if (model) body.model = model;
 	if (thinking) body.thinking = thinking;
-	if (!node) {
-		const accounts = readAccountSelects($("new-accounts"));
-		if (Object.keys(accounts).length) body.accounts = accounts;
-	}
+	const accounts = readAccountSelects($("new-accounts"));
+	if (Object.keys(accounts).length) body.accounts = accounts;
 	if (prompt) body.prompt = prompt;
 	$("form-error").textContent = "";
 	btn.disabled = true;
@@ -1735,14 +1733,26 @@ function fillThinkingSelect(sel, modelSelector, current, defaultLabel = "기본"
 }
 
 function modelButton(h, model) {
-	const canChange = !h.node && h.modelControl;
-	const title = h.node ? "원격 컴퓨터 세션의 모델은 그 세션 화면에서 바꾸세요"
-		: !h.modelControl ? "이 세션은 다시 시작해야 여기서 모델을 바꿀 수 있습니다"
-		: "모델 바꾸기";
-	return el("button", { type: "button", class: "model-btn", title, disabled: !canChange, onclick: () => openModelDialog(h) },
+	// A session started before the dashboard link existed takes it by restarting (the conversation continues).
+	const canChange = h.modelControl || h.restartable;
+	const title = h.modelControl ? "모델 바꾸기"
+		: h.restartable ? "이 세션은 다시 시작해야 여기서 모델을 바꿀 수 있습니다 (누르면 다시 시작)"
+		: "tmux 밖에서 실행 중이라 여기서 모델을 바꿀 수 없습니다";
+	return el("button", { type: "button", class: "model-btn", title, disabled: !canChange, onclick: () => h.modelControl ? openModelDialog(h) : restartForControl(h) },
 		el("span", { class: "v" }, state.models.find(m => m.selector === model)?.name ?? model),
 		h.thinking && el("span", { class: "th" }, THINKING_NAMES[h.thinking] ?? h.thinking),
 		canChange && icon("pencil"));
+}
+
+async function restartForControl(h) {
+	if (!confirm(`"${hostName(h)}" 세션은 대시보드 연결 기능 없이 시작되어 여기서 모델·계정을 바꿀 수 없습니다.\n다시 시작할까요? 대화는 그대로 이어지고, 작업 중이면 끝난 뒤에 할 수 있습니다.`)) return;
+	try {
+		await api(hostUrl(h, "restart"), { body: {} });
+		toast(`다시 시작했습니다: ${hostName(h)}`);
+	} catch (err) {
+		toast(err.message, true);
+	}
+	refresh();
 }
 
 const modelDialog = $("model-dialog");
@@ -1843,10 +1853,9 @@ function readAccountSelects(box, changedOnly = false) {
 	return out;
 }
 
-/** New-session form: the accounts last chosen for the typed folder (a remote computer uses its own). */
+/** New-session form: the accounts last chosen for the typed folder (remote computers use this server's logins too). */
 function renderNewAccounts() {
 	const box = $("new-accounts");
-	if (selectedNode()) return box.replaceChildren();
 	const cwd = $("cwd-input").value.trim().replace(/\/+$/, "");
 	renderAccountSelects(box, state.accountsByCwd[cwd] ?? {});
 	syncModelAccess($("new-model"), box);
@@ -1854,7 +1863,7 @@ function renderNewAccounts() {
 
 /** Card row naming the account a session runs on, where there is a choice to make. */
 function accountRow(h) {
-	if (h.node || !h.model) return null;
+	if (!h.model) return null;
 	const provider = h.model.provider;
 	if (!choosableProviders().includes(provider)) return null;
 	const key = h.accounts?.[provider];

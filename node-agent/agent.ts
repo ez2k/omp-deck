@@ -5,6 +5,10 @@
  * ask for macOS screen permissions). It only ever talks to the dashboard over HTTPS; the sessions
  * themselves join the dashboard's relay through the collab overlay written by install.sh.
  *
+ * Sessions it starts also load the dashboard's omp extensions (model/thinking/account changes,
+ * background work, plan review in the browser): a loopback stand-in for omp-web's `/internal/*`
+ * forwards their calls to the dashboard. They use the dashboard's logins through its auth-broker.
+ *
  * Env: OMP_WEB_URL (https://dashboard), OMP_WEB_NODE_TOKEN. Installed by `<dashboard>/node/install.sh`.
  */
 import fs from "node:fs/promises";
@@ -12,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Subprocess } from "bun";
 
-const AGENT_VERSION = "2";
+const AGENT_VERSION = "3";
 const SERVER = (process.env.OMP_WEB_URL ?? "").replace(/\/+$/, "");
 const TOKEN = process.env.OMP_WEB_NODE_TOKEN ?? "";
 if (!SERVER || !TOKEN) {
@@ -22,6 +26,10 @@ if (!SERVER || !TOKEN) {
 const HOME = os.homedir();
 const STATE_DIR = path.join(HOME, ".omp-web-node");
 const OVERLAY = path.join(STATE_DIR, "overlay.yml");
+/** The dashboard's extensions as the sessions load them: `omp-extension/*.ts` next to the `data/` they read. */
+const DASH_DIR = path.join(STATE_DIR, "dashboard");
+/** Lists those extensions; passed as a second `--config` once they are installed. */
+const DASH_OVERLAY = path.join(STATE_DIR, "dashboard.yml");
 /** The omp this agent installed (`bun install -g`, pinned to the dashboard's version) wins over a PATH lookup. */
 const OMP_PATH_FILE = path.join(STATE_DIR, "omp-path");
 /** Bun global dir (BUN_INSTALL) the agent installs its pinned omp into. */
@@ -224,6 +232,9 @@ interface Target {
 	ompVersion: string | null;
 	agentHash: string | null;
 	autoRestart: boolean;
+	extensions?: { files: string[]; hash: string };
+	/** The dashboard's auth-broker, reached through it (`path` under the dashboard URL). */
+	broker?: { path: string; token: string } | null;
 }
 
 interface UpdateState {
@@ -336,7 +347,7 @@ async function waitForExit(pid: number, ms: number): Promise<boolean> {
 }
 
 /** Replaces the session's omp with the new build in the same tmux pane, continuing the conversation. */
-async function restartSession(h: Host): Promise<void> {
+async function restartSession(h: Host): Promise<string | null> {
 	restarting.add(h.instanceId);
 	let paneId = "";
 	let paneRoot = false;
@@ -346,26 +357,29 @@ async function restartSession(h: Host): Promise<void> {
 		if (!id) throw new Error("tmux 창을 찾을 수 없습니다");
 		paneId = id;
 		paneRoot = Number(pid) === h.pid;
-		log(`${h.tmux}: 쉬는 중이라 새 omp로 다시 시작합니다`);
+		log(`${h.tmux}: 새 omp로 다시 시작합니다`);
 		if (paneRoot) await run([TMUX, "set-option", "-p", "-t", paneId, "remain-on-exit", "on"]);
 		process.kill(h.pid, "SIGTERM");
 		if (!(await waitForExit(h.pid, 20_000))) throw new Error("omp가 20초 안에 종료되지 않았습니다");
 		// Look up after exit: a session file is only written once the conversation has content.
 		const file = await findSessionFile(h.sessionId);
 		if (!file) log(`${h.tmux}: 저장된 대화가 없어 새 세션으로 시작합니다`);
-		const cmd = `${q(OMP)} --config ${q(OVERLAY)}${file ? ` --restore ${q(file)}` : ""}`;
+		const cmd = await sessionCommand(file ? ` --restore ${q(file)}` : "");
 		if (paneRoot) await run([TMUX, "respawn-pane", "-t", paneId, "-c", h.cwd, cmd]);
 		else {
 			await run([TMUX, "send-keys", "-t", paneId, "-l", `cd ${q(h.cwd)} && ${cmd}`]);
 			await run([TMUX, "send-keys", "-t", paneId, "Enter"]);
 		}
 	} catch (err) {
-		log(`${h.tmux}: 재시작 실패:`, err instanceof Error ? err.message : err);
+		const message = err instanceof Error ? err.message : String(err);
+		log(`${h.tmux}: 재시작 실패:`, message);
+		return message;
 	} finally {
 		if (paneRoot && paneId) await run([TMUX, "set-option", "-p", "-t", paneId, "remain-on-exit", "off"]).catch(() => {});
 		restarting.delete(h.instanceId);
 		idleSince.delete(h.instanceId);
 	}
+	return null;
 }
 
 let selfUpdateFailed: { hash: string; at: number } | null = null;
@@ -390,11 +404,84 @@ async function selfUpdate(hash: string | null): Promise<void> {
 	}
 }
 
+// ---------- the dashboard's link into the sessions it starts ----------
+
+/** omp-web's `/internal/*` as the extensions call it, forwarded to the dashboard (`/node/internal/*`). */
+const RELAY_TOKEN = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
+const relay = Bun.serve({
+	hostname: "127.0.0.1",
+	port: 0,
+	idleTimeout: 120, // long polls (plan answers, controls) wait ~30 s
+	async fetch(req) {
+		if (req.headers.get("x-omp-web-token") !== RELAY_TOKEN) return Response.json({ error: "forbidden" }, { status: 403 });
+		const url = new URL(req.url);
+		if (!url.pathname.startsWith("/internal/")) return Response.json({ error: "not found" }, { status: 404 });
+		try {
+			const res = await fetch(`${SERVER}/node${url.pathname}${url.search}`, {
+				method: req.method,
+				headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+				body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.text(),
+				signal: AbortSignal.timeout(60_000),
+			});
+			return new Response(res.status === 204 ? null : await res.arrayBuffer(), {
+				status: res.status,
+				headers: { "Content-Type": res.headers.get("content-type") ?? "application/json" },
+			});
+		} catch {
+			return Response.json({ error: "대시보드에 연결할 수 없습니다" }, { status: 502 });
+		}
+	},
+});
+// The extensions read these next to themselves on every call, so a restarted agent's new port and token apply at once.
+await fs.mkdir(path.join(DASH_DIR, "data"), { recursive: true });
+await fs.writeFile(path.join(DASH_DIR, "data", "internal-token"), RELAY_TOKEN, { mode: 0o600 });
+await fs.writeFile(path.join(DASH_DIR, "data", "env"), `PORT=${relay.port}\n`, { mode: 0o600 });
+
+let extensionsHash: string | null = null;
+let extensionsFailedAt = 0;
+/** Installs the dashboard's extensions (again when they change) and the overlay that loads them. */
+async function syncExtensions(want: Target["extensions"]): Promise<void> {
+	if (!want || want.hash === extensionsHash || Date.now() - extensionsFailedAt < 5 * 60_000) return;
+	try {
+		const dir = path.join(DASH_DIR, "omp-extension");
+		await fs.mkdir(dir, { recursive: true });
+		const files: string[] = [];
+		for (const name of want.files) {
+			if (!/^[\w-]+\.ts$/.test(name)) throw new Error(`이름이 올바르지 않습니다: ${name}`);
+			const res = await fetch(`${SERVER}/node/extension/${name}`, { headers: { Authorization: `Bearer ${TOKEN}` }, signal: AbortSignal.timeout(30_000) });
+			if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`);
+			const file = path.join(dir, name);
+			await fs.writeFile(`${file}.new`, await res.text());
+			await fs.rename(`${file}.new`, file);
+			files.push(file);
+		}
+		await fs.writeFile(DASH_OVERLAY, `extensions:\n${files.map(f => `  - ${JSON.stringify(f)}`).join("\n")}\n`);
+		extensionsHash = want.hash;
+		log("대시보드 확장을 설치했습니다:", want.files.join(", "));
+	} catch (err) {
+		extensionsFailedAt = Date.now();
+		log("대시보드 확장 설치 실패:", err instanceof Error ? err.message : err);
+	}
+}
+
+let broker: Target["broker"] = null;
+/** Env for omp runs this agent starts: the dashboard's logins (its auth-broker) when it offers them. */
+function brokerEnv(): Record<string, string> {
+	return broker ? { OMP_AUTH_BROKER_URL: `${SERVER}${broker.path}`, OMP_AUTH_BROKER_TOKEN: broker.token } : {};
+}
+
+/** Shell command running omp with the collab overlay, the dashboard's extensions and logins, plus `extra`. */
+async function sessionCommand(extra: string): Promise<string> {
+	const env = Object.entries(brokerEnv()).map(([k, v]) => `${k}=${q(v)} `).join("");
+	const dash = await fs.stat(DASH_OVERLAY).then(() => ` --config ${q(DASH_OVERLAY)}`, () => "");
+	return `${env}${q(OMP)} --config ${q(OVERLAY)}${dash}${extra}`;
+}
+
 // ---------- commands from the dashboard ----------
 
 interface Command {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload";
 	[key: string]: unknown;
 }
 type Result = { ok: true; data?: unknown } | { ok: false; error: string; code?: string };
@@ -435,7 +522,7 @@ async function startSession(c: Command): Promise<Result> {
 	const thinking = typeof c.thinking === "string" && /^[a-z]+$/.test(c.thinking) ? ` --thinking ${c.thinking}` : "";
 	const prompt = typeof c.prompt === "string" && c.prompt ? ` -- ${q(c.prompt)}` : "";
 	const r = await run([TMUX, "new-session", "-d", "-s", tmux, "-c", cwd, "-x", "200", "-y", "50",
-		`${q(OMP)} --config ${q(OVERLAY)}${model}${thinking}${prompt}`]);
+		await sessionCommand(`${model}${thinking}${prompt}`)]);
 	if (r.code !== 0) return { ok: false, error: `tmux 실행 실패: ${r.stderr.trim()}` };
 	void wakeDisplay();
 	return { ok: true, data: { tmux, cwd, created } };
@@ -466,10 +553,166 @@ async function handle(c: Command): Promise<Result> {
 			void wakeDisplay();
 			return { ok: true, data: JSON.parse(r.stdout) };
 		}
+		if (c.type === "restart") {
+			const error = await restartSession(host);
+			return error ? { ok: false, error } : { ok: true };
+		}
+		if (c.type === "rename") return await renameSession(host, String(c.title ?? ""));
+		if (c.type === "files") return { ok: true, data: await listFiles(host) };
+		if (c.type === "file") return await readFile(host, c);
+		if (c.type === "upload") return await uploadFile(host, c);
 		return { ok: false, error: `알 수 없는 명령: ${c.type}` };
 	} catch (err) {
 		return { ok: false, error: err instanceof Error ? err.message : String(err) };
 	}
+}
+
+// ---------- a session's files, for the dashboard's file viewer ----------
+
+const FILE_LIST_LIMIT = 3000;
+const WALK_MAX_DEPTH = 6;
+const WALK_MAX_DIRS = 3000;
+/** Never descended when walking a project without git (dependencies and build output). */
+const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "target", "vendor", "coverage", "__pycache__", "_Index"]);
+/** Text shown in the viewer; kept well below a reverse proxy's request size limit (the sync carries it). */
+const TEXT_MAX_BYTES = 256 * 1024;
+const BINARY_SNIFF_BYTES = 8192;
+/** One file chunk per request to the dashboard, below common proxy limits (nginx: 1 MB). */
+const UPLOAD_CHUNK_BYTES = 512 * 1024;
+
+/** Git-tracked and unignored files in a repository, else a bounded walk; paths relative to `root`. */
+async function projectPaths(root: string): Promise<{ paths: string[]; truncated: boolean }> {
+	const git = await run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]).catch(() => null);
+	if (git?.code === 0) {
+		const paths = [...new Set(git.stdout.split("\0").filter(p => p && !p.split("/").some(seg => SKIP_DIRS.has(seg))))];
+		return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: paths.length > FILE_LIST_LIMIT };
+	}
+	const paths: string[] = [];
+	let queue: { dir: string; depth: number }[] = [{ dir: "", depth: 0 }];
+	let visited = 0;
+	while (queue.length && paths.length < FILE_LIST_LIMIT && visited < WALK_MAX_DIRS) {
+		const next: typeof queue = [];
+		for (const { dir, depth } of queue) {
+			if (++visited > WALK_MAX_DIRS) break;
+			for (const e of await fs.readdir(path.join(root, dir), { withFileTypes: true }).catch(() => [])) {
+				if (e.name.startsWith(".")) continue;
+				const rel = dir ? `${dir}/${e.name}` : e.name;
+				if (e.isDirectory()) {
+					if (depth < WALK_MAX_DEPTH && !SKIP_DIRS.has(e.name)) next.push({ dir: rel, depth: depth + 1 });
+				} else if (e.isFile()) paths.push(rel);
+			}
+		}
+		queue = next;
+	}
+	return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: paths.length >= FILE_LIST_LIMIT || queue.length > 0 };
+}
+
+/** The session's `local://` folder (`~/.omp/agent/sessions/<project>/<time>_<id>/local`), if it has one. */
+async function sessionLocalDir(sessionId: string): Promise<string | null> {
+	if (!/^[0-9a-f-]{36}$/.test(sessionId)) return null;
+	const root = path.join(HOME, ".omp", "agent", "sessions");
+	for (const project of await fs.readdir(root, { withFileTypes: true }).catch(() => [])) {
+		if (!project.isDirectory()) continue;
+		const hit = (await fs.readdir(path.join(root, project.name), { withFileTypes: true }).catch(() => []))
+			.find(e => e.isDirectory() && e.name.endsWith(`_${sessionId}`));
+		if (hit) return path.join(root, project.name, hit.name, "local");
+	}
+	return null;
+}
+
+async function statAll(root: string, rels: string[]) {
+	const out = await Promise.all(rels.map(async rel => {
+		const st = await fs.stat(path.join(root, rel)).catch(() => null);
+		return st?.isFile() ? { path: rel, mtime: st.mtimeMs, size: st.size } : null;
+	}));
+	return out.filter(e => e !== null);
+}
+
+async function listFiles(h: Host) {
+	const local = await sessionLocalDir(h.sessionId);
+	const sessionRels = local
+		? (await fs.readdir(local, { recursive: true, withFileTypes: true }).catch(() => []))
+			.filter(e => e.isFile())
+			.map(e => path.relative(local, path.join(e.parentPath, e.name)))
+			.slice(0, FILE_LIST_LIMIT)
+		: [];
+	const project = await projectPaths(h.cwd);
+	return {
+		root: h.cwd,
+		session: local ? await statAll(local, sessionRels) : [],
+		project: await statAll(h.cwd, project.paths),
+		projectTruncated: project.truncated,
+	};
+}
+
+/** `source`/`path` resolved to a real file inside the session's own folders (symlinks cannot escape). */
+async function resolveFile(h: Host, c: Command): Promise<{ file: string; size: number; mtime: number } | Result> {
+	const rel = String(c.path ?? "");
+	const base = c.source === "plan" ? await sessionLocalDir(h.sessionId) : c.source === "project" ? h.cwd : null;
+	if (!base || !rel || path.isAbsolute(rel)) return { ok: false, error: "파일 경로가 올바르지 않습니다" };
+	try {
+		const realBase = await fs.realpath(base);
+		const file = await fs.realpath(path.resolve(base, rel));
+		if (!file.startsWith(realBase + path.sep)) return { ok: false, error: "허용되지 않은 경로입니다" };
+		const st = await fs.stat(file);
+		if (!st.isFile()) throw new Error();
+		return { file, size: st.size, mtime: st.mtimeMs };
+	} catch {
+		return { ok: false, error: "파일을 찾을 수 없습니다", code: "not_found" };
+	}
+}
+
+async function readFile(h: Host, c: Command): Promise<Result> {
+	const r = await resolveFile(h, c);
+	if ("ok" in r) return r;
+	if (c.text !== true) return { ok: true, data: { size: r.size, mtime: r.mtime } };
+	const bytes = new Uint8Array(await Bun.file(r.file).slice(0, TEXT_MAX_BYTES).arrayBuffer());
+	if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { ok: true, data: { size: r.size, mtime: r.mtime, binary: true } };
+	return { ok: true, data: { size: r.size, mtime: r.mtime, truncated: r.size > TEXT_MAX_BYTES, text: new TextDecoder().decode(bytes) } };
+}
+
+/** Answers with the size and the byte range, then posts that range to the dashboard in chunks. */
+async function uploadFile(h: Host, c: Command): Promise<Result> {
+	const uploadId = String(c.uploadId ?? "");
+	if (!/^[0-9a-f-]{36}$/.test(uploadId)) return { ok: false, error: "업로드 ID가 올바르지 않습니다" };
+	const r = await resolveFile(h, c);
+	if ("ok" in r) return r;
+	const start = typeof c.start === "number" && c.start >= 0 ? Math.floor(c.start) : 0;
+	const end = Math.min(typeof c.end === "number" ? Math.floor(c.end) : r.size - 1, r.size - 1);
+	if (r.size > 0 && start > end) return { ok: false, error: "요청한 범위가 파일 밖입니다" };
+	void (async () => {
+		for (let offset = start; offset <= end; offset += UPLOAD_CHUNK_BYTES) {
+			const body = await Bun.file(r.file).slice(offset, Math.min(offset + UPLOAD_CHUNK_BYTES, end + 1)).arrayBuffer();
+			const res = await fetch(`${SERVER}/node/upload/${uploadId}`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/octet-stream", "X-Offset": String(offset) },
+				body,
+				signal: AbortSignal.timeout(120_000),
+			}).catch(() => null);
+			if (!res?.ok) return; // the viewer went away (410) or the dashboard is unreachable
+		}
+	})();
+	return { ok: true, data: { total: r.size, start, end } };
+}
+
+/** Types `/rename <title>` into the session's TUI, like the dashboard does for its own sessions. */
+async function renameSession(h: Host, title: string): Promise<Result> {
+	if (!title || /[\r\n\t]/.test(title) || title.length > 120) return { ok: false, error: "제목이 올바르지 않습니다" };
+	const panes = await run([TMUX, "list-panes", "-a", "-F", "#{pane_pid} #{pane_id}"]);
+	const byPid = new Map(panes.stdout.split("\n").flatMap(l => {
+		const m = /^(\d+) (%\d+)$/.exec(l);
+		return m ? [[Number(m[1]), m[2]!] as const] : [];
+	}));
+	const ppids = await parentPids();
+	let pane: string | undefined;
+	for (let cur: number | undefined = h.pid, hop = 0; cur && cur > 1 && !pane && hop < 10; hop++) {
+		pane = byPid.get(cur);
+		cur = ppids.get(cur);
+	}
+	if (!pane) return { ok: false, error: "tmux 밖에서 실행 중이라 제목을 바꿀 수 없습니다" };
+	await run([TMUX, "send-keys", "-t", pane, "-l", `/rename ${title}`]);
+	await run([TMUX, "send-keys", "-t", pane, "Enter"]);
+	return { ok: true };
 }
 
 // ---------- tasks: a server-side session hands work to this computer ----------
@@ -520,7 +763,7 @@ async function runTask(taskId: string, prompt: string, key: string, c: Command):
 		log(`작업 시작 ${taskId} (${key}): ${prompt.slice(0, 80)}`);
 		if (!runningTasks.has(taskId)) throw new Error("시작 전에 취소되었습니다");
 		const proc = Bun.spawn([OMP, "-p", "--config", OVERLAY, "--session-dir", dir, "-c", ...model, prompt], {
-			cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore",
+			cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, ...brokerEnv() },
 		});
 		runningTasks.set(taskId, proc);
 		keepAwake(true);
@@ -623,7 +866,9 @@ async function main() {
 				});
 			}
 			if (target) {
+				broker = target.broker ?? null;
 				followTarget(target);
+				void syncExtensions(target.extensions);
 				restartStaleWhenIdle(hosts, target.autoRestart);
 				await selfUpdate(target.agentHash);
 			}
