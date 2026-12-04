@@ -269,7 +269,9 @@ form.grid .field > label { font-weight: 500; }
 dialog#doc-dialog, dialog#resume-dialog { width: min(1180px, 97vw); }
 dialog#doc-dialog { height: 92dvh; }
 .doc-head #doc-meta { font-size: .85rem; order: 2; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.doc-head [data-close], .doc-head #doc-download { order: 3; }
+.doc-head [data-close], .doc-head #doc-download, .doc-head #doc-copy-path, .doc-head #doc-upload { order: 3; }
+.doc-upload-status { margin: 0 .75rem .5rem; padding: .45rem .6rem; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#doc-dialog.dropping .doc-layout { outline: 2px dashed var(--accent); outline-offset: -6px; }
 .media-view { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
 .media-view video { width: 100%; max-height: 68dvh; border-radius: 8px; background: #000; }
 .media-view audio { width: min(100%, 560px); margin-top: 2rem; }
@@ -551,6 +553,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
 	<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
 	<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></symbol>
+	<symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></symbol>
 	<symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
 	<symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
 	<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
@@ -857,7 +860,10 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<button type="button" class="ghost" id="doc-back">← 목록</button>
 		<h2 id="doc-title">파일</h2>
 		<span id="doc-meta" class="muted"></span>
+		<button type="button" class="ghost icon" id="doc-copy-path" hidden title="경로 복사 (세션에 붙여 넣어 참조)" aria-label="경로 복사"><svg class="i"><use href="#i-copy"/></svg></button>
 		<button type="button" class="ghost icon" id="doc-download" hidden title="다운로드" aria-label="다운로드"><svg class="i"><use href="#i-download"/></svg></button>
+		<button type="button" class="ghost icon" id="doc-upload" title="업로드 (세션 폴더의 uploads/에 저장, 끌어다 놓아도 됨)" aria-label="업로드"><svg class="i"><use href="#i-upload"/></svg></button>
+		<input type="file" id="doc-upload-input" multiple hidden>
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="doc-layout" id="doc-layout">
@@ -869,6 +875,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 				<button type="button" data-filter="markdown">문서</button>
 				<button type="button" data-filter="image">미디어</button>
 			</div>
+			<div class="doc-upload-status" id="doc-upload-status" hidden></div>
 			<div class="doc-list" id="doc-list"></div>
 		</aside>
 		<div class="dlg-body" id="doc-body"></div>
@@ -925,7 +932,11 @@ function hostUrl(h, action) {
 
 async function api(path, opts = {}) {
 	const init = { credentials: "same-origin", ...opts };
-	if (opts.body !== undefined) {
+	if (opts.raw !== undefined) {
+		init.method = "POST";
+		init.headers = { "content-type": "application/octet-stream" };
+		init.body = opts.raw;
+	} else if (opts.body !== undefined) {
 		init.method = opts.method || "POST";
 		init.headers = { "content-type": "application/json" };
 		init.body = JSON.stringify(opts.body);
@@ -2764,6 +2775,7 @@ const docs = {
 	pinned: false,
 	shown: null, // `${source}:${path}:${mtime}` of the rendered file
 	timer: null,
+	uploading: false, // one batch at a time
 };
 const docKey = d => `${d.source}:${d.path}`;
 const fileExt = p => (p.includes(".") ? p.slice(p.lastIndexOf(".") + 1).toLowerCase() : "");
@@ -2917,6 +2929,7 @@ async function showDoc(force = false) {
 		docs.shown = null;
 		$("doc-meta").textContent = "";
 		$("doc-download").hidden = true;
+		$("doc-copy-path").hidden = true;
 		body.replaceChildren(el("p", { class: "plan-note" }, "표시할 파일이 없습니다. 왼쪽 목록에서 고르세요."));
 		return;
 	}
@@ -2930,6 +2943,7 @@ async function showDoc(force = false) {
 		const dl = $("doc-download");
 		dl.dataset.href = rawUrl(d, res.mtime, true);
 		dl.hidden = false;
+		$("doc-copy-path").hidden = false;
 		if (res.kind === "image") body.replaceChildren(renderImage(d, res));
 		else if (res.kind === "video" || res.kind === "audio" || res.kind === "pdf") body.replaceChildren(renderMedia(d, res));
 		else if (res.binary) {
@@ -2946,6 +2960,7 @@ async function showDoc(force = false) {
 		if (docs.host !== host) return;
 		docs.shown = null;
 		$("doc-download").hidden = true;
+		$("doc-copy-path").hidden = true;
 		body.replaceChildren(el("p", { class: "plan-note" }, err.message));
 	}
 }
@@ -2982,6 +2997,8 @@ function openDocs(h) {
 	Object.assign(docs, { host: h, session: [], project: [], root: h.cwd, truncated: false, filter: "all", current: null, pinned: false, shown: null });
 	$("doc-title").textContent = `파일 — ${hostName(h)}`;
 	$("doc-meta").textContent = "";
+	$("doc-download").hidden = true;
+	$("doc-copy-path").hidden = true;
 	$("doc-filter").value = "";
 	$("doc-list").replaceChildren();
 	$("doc-body").replaceChildren(el("p", { class: "plan-note" }, "불러오는 중…"));
@@ -2993,6 +3010,87 @@ function openDocs(h) {
 }
 
 $("doc-filter").addEventListener("input", renderDocList);
+
+// ---------- uploads into the session's `uploads/` folder ----------
+
+/** Sends one file in chunks; resolves to its path in the session folder (`uploads/<name>`). */
+async function uploadOne(h, file, onSent) {
+	const { id, chunkBytes } = await api(hostUrl(h, "upload"), { body: { name: file.name, size: file.size } });
+	let res;
+	for (let offset = 0; ; offset += chunkBytes) {
+		const part = file.slice(offset, Math.min(offset + chunkBytes, file.size));
+		res = await api(hostUrl(h, `upload?id=${id}&offset=${offset}`), { raw: part });
+		onSent(offset + part.size);
+		if (offset + chunkBytes >= file.size) break;
+	}
+	// A remote computer fetches the finished file from the dashboard.
+	while (res.state === "delivering") {
+		await new Promise(r => setTimeout(r, 1000));
+		res = await api(hostUrl(h, `upload?id=${id}`), { body: {} });
+	}
+	if (res.state !== "done") throw new Error(res.error || "업로드하지 못했습니다");
+	return res.path;
+}
+
+async function uploadFiles(files) {
+	const h = docs.host;
+	if (!h || !files.length || docs.uploading) return;
+	docs.uploading = true;
+	$("doc-upload").disabled = true;
+	const status = $("doc-upload-status");
+	status.hidden = false;
+	const paths = [];
+	try {
+		for (const [i, f] of files.entries()) {
+			const label = files.length > 1 ? `(${i + 1}/${files.length}) ${f.name}` : f.name;
+			status.textContent = `업로드 중 ${label}`;
+			try {
+				paths.push(await uploadOne(h, f, sent => {
+					status.textContent = `업로드 중 ${label} · ${f.size ? Math.floor((sent / f.size) * 100) : 100}%${sent >= f.size && h.node ? " · 원격 컴퓨터로 보내는 중" : ""}`;
+				}));
+			} catch (err) {
+				toast(`${f.name}: ${err.message}`, true);
+			}
+		}
+	} finally {
+		docs.uploading = false;
+		$("doc-upload").disabled = false;
+		status.hidden = true;
+	}
+	if (!paths.length || docs.host !== h) return;
+	toast(paths.length === 1 ? `올렸습니다: ${paths[0]} (경로 복사 버튼으로 세션에 붙여 넣으세요)` : `${paths.length}개를 uploads 폴더에 올렸습니다`);
+	await loadDocs();
+	const last = { source: "project", path: paths.at(-1) };
+	if (findEntry(last)) selectDoc(last, true);
+}
+
+$("doc-upload").addEventListener("click", () => $("doc-upload-input").click());
+$("doc-upload-input").addEventListener("change", ev => {
+	const files = [...ev.currentTarget.files];
+	ev.currentTarget.value = ""; // the same file can be picked again
+	void uploadFiles(files);
+});
+const docDialog = $("doc-dialog");
+const draggingFiles = ev => [...(ev.dataTransfer?.types ?? [])].includes("Files");
+docDialog.addEventListener("dragover", ev => {
+	if (!draggingFiles(ev)) return;
+	ev.preventDefault();
+	docDialog.classList.add("dropping");
+});
+docDialog.addEventListener("dragleave", ev => {
+	if (!docDialog.contains(ev.relatedTarget)) docDialog.classList.remove("dropping");
+});
+docDialog.addEventListener("drop", ev => {
+	docDialog.classList.remove("dropping");
+	if (!draggingFiles(ev)) return;
+	ev.preventDefault();
+	void uploadFiles([...ev.dataTransfer.files]);
+});
+/** What a session understands as this file: a path in its folder, or `local://` for its own files. */
+$("doc-copy-path").addEventListener("click", () => {
+	const d = docs.current;
+	if (d) copyText(d.source === "plan" ? `local://${d.path}` : d.path);
+});
 $("doc-download").addEventListener("click", ev => {
 	const href = ev.currentTarget.dataset.href;
 	if (href) el("a", { href, download: "" }).click();

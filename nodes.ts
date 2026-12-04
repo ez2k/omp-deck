@@ -68,6 +68,8 @@ export interface NodeTargets {
 	/** Forwards a request to this server's auth-broker. */
 	broker: (req: Request, rest: string, search: string) => Promise<Response>;
 	brokerToken: () => Promise<string | null>;
+	/** File of an upload a node is fetching to put into a session's folder, or null. */
+	deliveringUpload: (id: string) => string | null;
 }
 
 const fileHashCache = new Map<string, { mtimeMs: number; hash: string }>();
@@ -88,7 +90,7 @@ async function extensionsHash(): Promise<string> {
 
 interface NodeCommand {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive";
 	[key: string]: unknown;
 }
 
@@ -213,7 +215,7 @@ async function sync(req: Request, targets: NodeTargets): Promise<Response> {
 }
 
 /** Queues a command for the node's agent and waits for its answer (the agent polls every ~2 s). */
-export function nodeCommand(nodeId: string, type: NodeCommand["type"], args: Record<string, unknown> = {}): Promise<CommandResult> {
+export function nodeCommand(nodeId: string, type: NodeCommand["type"], args: Record<string, unknown> = {}, timeoutMs = COMMAND_TIMEOUT_MS): Promise<CommandResult> {
 	const node = nodes.get(nodeId);
 	if (!node || !online(node)) return Promise.resolve({ ok: false, error: "원격 컴퓨터가 연결되어 있지 않습니다" });
 	const id = crypto.randomUUID();
@@ -223,7 +225,7 @@ export function nodeCommand(nodeId: string, type: NodeCommand["type"], args: Rec
 			waiters.delete(id);
 			node.queue = node.queue.filter(c => c.id !== id);
 			resolve({ ok: false, error: `${node.info.name}이(가) 응답하지 않습니다` });
-		}, COMMAND_TIMEOUT_MS);
+		}, timeoutMs);
 		waiters.set(id, { resolve, timer });
 	});
 }
@@ -589,6 +591,11 @@ export async function handleNodeEndpoint(req: Request, pathname: string, baseUrl
 	}
 	const upload = /^\/node\/upload\/([0-9a-f-]{36})$/.exec(pathname);
 	if (upload && req.method === "POST") return await receiveChunk(req, upload[1]!);
+	const fetchUpload = /^\/node\/fetch\/([0-9a-f-]{36})$/.exec(pathname);
+	if (fetchUpload && req.method === "GET") {
+		const file = targets.deliveringUpload(fetchUpload[1]!);
+		return file ? new Response(Bun.file(file), { headers: { "Content-Type": "application/octet-stream" } }) : Response.json({ error: "찾을 수 없습니다" }, { status: 404 });
+	}
 	if (pathname === "/node/sync" && req.method === "POST") return await sync(req, targets);
 	if (pathname === "/node/agent.ts" && req.method === "GET") {
 		return new Response(Bun.file(AGENT_PATH), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });

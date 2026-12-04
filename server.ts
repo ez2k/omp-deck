@@ -478,6 +478,7 @@ async function remoteHostAction(host: Host & { node: { id: string } }, action: s
 	if (action === "rename") return await renameHost(host.instanceId, req);
 	if (action === "model") return await changeModel(host.instanceId, req);
 	if (action === "plan-review") return req.method === "GET" ? await planReviewForHost(host.instanceId) : await answerPlanReview(host.instanceId, req);
+	if (action === "upload") return await uploadToHost(host.instanceId, req, url);
 	return json({ error: "원격 컴퓨터의 세션에서는 지원하지 않는 기능입니다" }, 400);
 }
 
@@ -2471,6 +2472,165 @@ async function remoteFileRaw(host: Host & { node: { id: string } }, req: Request
 	});
 }
 
+// ---------- uploads: files sent from the dashboard into a session's `uploads/` folder ----------
+
+const UPLOAD_DIR_NAME = "uploads";
+const UPLOAD_TMP_DIR = path.join(DATA_DIR, "upload-tmp");
+const UPLOAD_MAX_BYTES = 2 * 1024 ** 3;
+/** What the browser sends per request; the public proxy takes at least 9 MB. */
+const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+const UPLOAD_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
+/** Unfinished uploads are dropped after this long; finished ones are kept as long to answer status polls. */
+const UPLOAD_KEEP_MS = 60 * 60_000;
+/** A remote computer fetches the file from here; large files over a slow link take a while. */
+const UPLOAD_DELIVER_TIMEOUT_MS = 30 * 60_000;
+const UPLOAD_ID_RE = /^[0-9a-f-]{36}$/;
+
+interface PendingUpload {
+	id: string;
+	instanceId: string;
+	sessionId: string;
+	cwd: string;
+	nodeId: string | null;
+	name: string;
+	size: number;
+	received: number;
+	tmp: string;
+	state: "receiving" | "delivering" | "done" | "failed";
+	/** Where the file ended up, relative to the session folder (`uploads/<name>`). */
+	path: string | null;
+	error: string | null;
+	at: number;
+}
+const pendingUploads = new Map<string, PendingUpload>();
+
+// Leftovers of uploads interrupted by a restart.
+await fs.rm(UPLOAD_TMP_DIR, { recursive: true, force: true }).catch(() => {});
+setInterval(() => {
+	for (const u of pendingUploads.values()) if (Date.now() - u.at > UPLOAD_KEEP_MS) dropUpload(u);
+}, 10 * 60_000);
+
+function dropUpload(u: PendingUpload): void {
+	pendingUploads.delete(u.id);
+	void fs.rm(u.tmp, { force: true });
+}
+
+/** A file name safe on any OS: no path parts or control characters, at most 150 characters (extension kept). */
+function uploadName(raw: string): string {
+	// Leading dots would hide the file (and `..` is no name at all).
+	let name = raw.normalize("NFC").replace(/[/\\:\x00-\x1f\x7f]/g, "_").trim().replace(/^\.+/, "");
+	if (!name) name = "file";
+	if (name.length > 150) {
+		const dot = name.lastIndexOf(".");
+		const ext = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
+		name = name.slice(0, 150 - ext.length) + ext;
+	}
+	return name;
+}
+
+/** `dir/name`, or `dir/name-2.ext`, `-3`… when that is taken: an upload never replaces a file. */
+async function freePath(dir: string, name: string): Promise<string> {
+	const dot = name.lastIndexOf(".");
+	const stem = dot > 0 ? name.slice(0, dot) : name;
+	const ext = dot > 0 ? name.slice(dot) : "";
+	for (let i = 1; ; i++) {
+		const candidate = path.join(dir, i === 1 ? name : `${stem}-${i}${ext}`);
+		if (!(await fs.lstat(candidate).catch(() => null))) return candidate;
+	}
+}
+
+function uploadStatus(u: PendingUpload) {
+	return { id: u.id, state: u.state, received: u.received, size: u.size, path: u.path, error: u.error };
+}
+
+/**
+ * `upload` with JSON `{ name, size }` starts an upload; `upload?id=…&offset=…` with the raw bytes
+ * adds the next chunk; `upload?id=…` alone reports its state (a remote computer still fetching it).
+ */
+async function uploadToHost(instanceId: string, req: Request, url: URL): Promise<Response> {
+	const id = url.searchParams.get("id");
+	if (!id) {
+		const host = await findHost(instanceId);
+		if (!host) return json({ error: "호스트를 찾을 수 없습니다" }, 404);
+		const b = await readJsonBody(req);
+		const size = b.size;
+		if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) return json({ error: "파일 크기가 올바르지 않습니다" }, 400);
+		if (size > UPLOAD_MAX_BYTES) return json({ error: "파일이 너무 큽니다 (최대 2GB)" }, 413);
+		await fs.mkdir(UPLOAD_TMP_DIR, { recursive: true, mode: 0o700 });
+		const u: PendingUpload = {
+			id: crypto.randomUUID(),
+			instanceId: host.instanceId,
+			sessionId: host.sessionId,
+			cwd: host.cwd,
+			nodeId: host.node?.id ?? null,
+			name: uploadName(typeof b.name === "string" ? b.name : ""),
+			size,
+			received: 0,
+			tmp: "",
+			state: "receiving",
+			path: null,
+			error: null,
+			at: Date.now(),
+		};
+		u.tmp = path.join(UPLOAD_TMP_DIR, u.id);
+		await fs.writeFile(u.tmp, new Uint8Array(0), { mode: 0o600 });
+		pendingUploads.set(u.id, u);
+		return json({ id: u.id, chunkBytes: UPLOAD_CHUNK_BYTES });
+	}
+	const u = UPLOAD_ID_RE.test(id) ? pendingUploads.get(id) : undefined;
+	if (!u) return json({ error: "업로드가 끝났거나 취소되었습니다. 다시 올리세요" }, 410);
+	const offsetParam = url.searchParams.get("offset");
+	if (offsetParam === null || u.state !== "receiving") return json(uploadStatus(u));
+	if (Number(offsetParam) !== u.received) return json({ error: "업로드 순서가 맞지 않습니다", received: u.received }, 409);
+	const bytes = new Uint8Array(await req.arrayBuffer());
+	if (bytes.length > UPLOAD_CHUNK_MAX_BYTES || u.received + bytes.length > u.size) {
+		dropUpload(u);
+		return json({ error: "보낸 내용이 파일 크기와 맞지 않습니다" }, 400);
+	}
+	if (bytes.length) await fs.appendFile(u.tmp, bytes);
+	u.received += bytes.length;
+	u.at = Date.now();
+	if (u.received === u.size) await finishUpload(u);
+	return json(uploadStatus(u));
+}
+
+/** Moves a complete upload into `<session folder>/uploads/`: here directly, on a remote computer through its agent. */
+async function finishUpload(u: PendingUpload): Promise<void> {
+	const settle = (rel: string | null, error: string | null) => {
+		Object.assign(u, { state: rel ? "done" : "failed", path: rel, error, at: Date.now() });
+		void fs.rm(u.tmp, { force: true });
+	};
+	if (!u.nodeId) {
+		try {
+			const dir = path.join(u.cwd, UPLOAD_DIR_NAME);
+			await fs.mkdir(dir, { recursive: true });
+			const dest = await freePath(dir, u.name);
+			await fs.rename(u.tmp, dest).catch(async (err: NodeJS.ErrnoException) => {
+				if (err.code !== "EXDEV") throw err;
+				await fs.copyFile(u.tmp, dest);
+			});
+			await fs.chmod(dest, 0o644); // the temporary file was private
+			projectFilesCache.delete(u.cwd); // show it in the file list at once
+			settle(`${UPLOAD_DIR_NAME}/${path.basename(dest)}`, null);
+		} catch (err) {
+			settle(null, `파일을 저장하지 못했습니다: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		return;
+	}
+	u.state = "delivering";
+	void (async () => {
+		const r = await nodeCommand(u.nodeId!, "receive", { instanceId: u.instanceId, sessionId: u.sessionId, uploadId: u.id, name: u.name, size: u.size }, UPLOAD_DELIVER_TIMEOUT_MS);
+		const rel = r.ok && r.data && typeof r.data === "object" ? (r.data as { path?: unknown }).path : null;
+		settle(typeof rel === "string" ? rel : null, r.ok ? (typeof rel === "string" ? null : "원격 컴퓨터가 경로를 알려 주지 않았습니다") : r.error);
+	})();
+}
+
+/** The finished upload a remote computer is fetching (`/node/fetch/<id>`). */
+function deliveringUpload(id: string): string | null {
+	const u = pendingUploads.get(id);
+	return u?.state === "delivering" ? u.tmp : null;
+}
+
 async function listDirs(url: URL): Promise<Response> {
 	const requested = url.searchParams.get("path") || DIRS_ROOT;
 	if (!path.isAbsolute(requested)) return json({ error: "허용되지 않은 경로입니다" }, 400);
@@ -2508,6 +2668,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 		internal: (nodeReq, internalPath) => handleInternal(nodeReq, server, internalPath, true),
 		broker: proxyBroker,
 		brokerToken,
+		deliveringUpload,
 	});
 	if (nodeResponse) return nodeResponse;
 
@@ -2712,7 +2873,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 				return json({ models: [] });
 			}
 		}
-		const m = pathname.match(/^\/api\/hosts\/([^/]+)\/(link|stop|files|file|raw|restart|rename|plan-review|model)$/);
+		const m = pathname.match(/^\/api\/hosts\/([^/]+)\/(link|stop|files|file|raw|restart|rename|plan-review|model|upload)$/);
 		const readOnly =
 			m?.[2] === "files" || m?.[2] === "file" || m?.[2] === "raw" || (m?.[2] === "plan-review" && method === "GET");
 		if (m && method === (readOnly ? "GET" : "POST")) {
@@ -2735,6 +2896,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			if (m[2] === "restart") return await restartHostNow(instanceId);
 			if (m[2] === "rename") return await renameHost(instanceId, req);
 			if (m[2] === "model") return await changeModel(instanceId, req);
+			if (m[2] === "upload") return await uploadToHost(instanceId, req, url);
 			if (m[2] === "plan-review") return method === "GET" ? await planReviewForHost(instanceId) : await answerPlanReview(instanceId, req);
 			return m[2] === "link" ? await createLink(instanceId, req) : await stopHost(instanceId);
 		}

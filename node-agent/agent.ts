@@ -386,7 +386,7 @@ let selfUpdateFailed: { hash: string; at: number } | null = null;
 
 /** Swaps in the dashboard's agent.ts and exits; launchd starts the new one. Sessions keep running. */
 async function selfUpdate(hash: string | null): Promise<void> {
-	if (!MANAGED || !hash || hash === SELF_HASH || update.state === "updating" || restarting.size || runningTasks.size) return;
+	if (!MANAGED || !hash || hash === SELF_HASH || update.state === "updating" || restarting.size || runningTasks.size || receiving) return;
 	if (selfUpdateFailed?.hash === hash && Date.now() - selfUpdateFailed.at < 10 * 60_000) return;
 	try {
 		const res = await fetch(`${SERVER}/node/agent.ts`, { headers: { Authorization: `Bearer ${TOKEN}` }, signal: AbortSignal.timeout(30_000) });
@@ -481,7 +481,7 @@ async function sessionCommand(extra: string): Promise<string> {
 
 interface Command {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive";
 	[key: string]: unknown;
 }
 type Result = { ok: true; data?: unknown } | { ok: false; error: string; code?: string };
@@ -541,7 +541,9 @@ async function handle(c: Command): Promise<Result> {
 			void updateOmp(c.version, "대시보드에서 요청");
 			return { ok: true };
 		}
-		const host = (await listHosts()).find(h => h.instanceId === c.instanceId);
+		const hosts = await listHosts();
+		// A session restarted since the command was queued keeps its session id, not its instance id.
+		const host = hosts.find(h => h.instanceId === c.instanceId) ?? (typeof c.sessionId === "string" ? hosts.find(h => h.sessionId === c.sessionId) : undefined);
 		if (!host) return { ok: false, error: "세션을 찾을 수 없습니다" };
 		if (c.type === "stop") {
 			process.kill(host.pid, "SIGTERM");
@@ -561,10 +563,55 @@ async function handle(c: Command): Promise<Result> {
 		if (c.type === "files") return { ok: true, data: await listFiles(host) };
 		if (c.type === "file") return await readFile(host, c);
 		if (c.type === "upload") return await uploadFile(host, c);
+		if (c.type === "receive") return await receiveUpload(host, c);
 		return { ok: false, error: `알 수 없는 명령: ${c.type}` };
 	} catch (err) {
 		return { ok: false, error: err instanceof Error ? err.message : String(err) };
 	}
+}
+
+/** Uploads being fetched: the agent does not replace itself while one runs. */
+let receiving = 0;
+
+async function receiveUpload(h: Host, c: Command): Promise<Result> {
+	receiving++;
+	try {
+		return await fetchUpload(h, c);
+	} finally {
+		receiving--;
+	}
+}
+
+/**
+ * Fetches a file the dashboard received for this session into `<session folder>/uploads/`, under a
+ * free name (an upload never replaces a file). Answers with its path relative to the session folder.
+ */
+async function fetchUpload(h: Host, c: Command): Promise<Result> {
+	const uploadId = String(c.uploadId ?? "");
+	const name = String(c.name ?? "");
+	if (!/^[0-9a-f-]{36}$/.test(uploadId)) return { ok: false, error: "업로드 ID가 올바르지 않습니다" };
+	if (!name || name !== path.basename(name) || name === "." || name === "..") return { ok: false, error: "파일 이름이 올바르지 않습니다" };
+	const dir = path.join(h.cwd, "uploads");
+	await fs.mkdir(dir, { recursive: true });
+	const dot = name.lastIndexOf(".");
+	const stem = dot > 0 ? name.slice(0, dot) : name;
+	const ext = dot > 0 ? name.slice(dot) : "";
+	let dest = path.join(dir, name);
+	for (let i = 2; await fs.lstat(dest).then(() => true, () => false); i++) dest = path.join(dir, `${stem}-${i}${ext}`);
+	const part = `${dest}.part`;
+	try {
+		const res = await fetch(`${SERVER}/node/fetch/${uploadId}`, { headers: { Authorization: `Bearer ${TOKEN}` }, signal: AbortSignal.timeout(30 * 60_000) });
+		if (!res.ok) return { ok: false, error: `대시보드에서 파일을 받지 못했습니다 (HTTP ${res.status})` };
+		await Bun.write(part, res);
+		const { size } = await fs.stat(part);
+		if (typeof c.size === "number" && size !== c.size) throw new Error(`받은 크기가 다릅니다 (${size} / ${c.size})`);
+		await fs.rename(part, dest);
+	} catch (err) {
+		await fs.rm(part, { force: true });
+		return { ok: false, error: `파일을 저장하지 못했습니다: ${err instanceof Error ? err.message : String(err)}` };
+	}
+	log(`업로드를 받았습니다: ${dest}`);
+	return { ok: true, data: { path: `uploads/${path.basename(dest)}` } };
 }
 
 // ---------- a session's files, for the dashboard's file viewer ----------
