@@ -20,6 +20,8 @@ const CONTROL_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
 /** Bumped when the dashboard gains a control this extension can carry out. */
 const CONTROL_VERSION = 3; // 1: model/thinking, 2: + account choice, 3: + prompts from the dashboard bot
+/** This omp process (subagents included) as one screen user. */
+const SCREEN_KEY = crypto.randomUUID();
 
 function readConfig(): { base: string; token: string } | null {
 	try {
@@ -79,7 +81,7 @@ interface Ctx {
 	agent?: { kind: string };
 	cwd?: string;
 	model?: ModelLike;
-	sessionManager?: { getSessionId(): string };
+	sessionManager?: { getSessionId(): string; getSessionName?(): string | undefined };
 	modelRegistry?: { find(provider: string, id: string): ModelLike | undefined; authStorage?: AuthStorage };
 	getAsyncJobSnapshot?(): { running?: JobItem[]; delivery?: { queued?: number } } | null;
 }
@@ -271,9 +273,30 @@ export default function sessionBridge(pi: Pi): void {
 		if (!account) return;
 		void call("/internal/model-unavailable", { method: "POST", body: JSON.stringify({ model: `${m.provider}/${m.model}`, account }) });
 	});
+	// One screen, one driver: on a remote computer the agent's relay leases the screen to one session
+	// (or remote task) at a time. Elsewhere `/internal/screen` does not exist and nothing is blocked.
+	let screenClaimed = false;
+	const releaseScreen = () => {
+		if (!screenClaimed) return;
+		screenClaimed = false;
+		void call(`/internal/screen?key=${SCREEN_KEY}`, { method: "DELETE" });
+	};
+	pi.on<{ toolName?: string }>("tool_call", async (event, ctx) => {
+		if (event.toolName !== "computer") return;
+		const label = ctx.sessionManager?.getSessionName?.() || path.basename(ctx.cwd ?? process.cwd());
+		const res = await call("/internal/screen", { method: "POST", body: JSON.stringify({ key: SCREEN_KEY, label }) });
+		if (res?.ok) screenClaimed = true;
+		if (res?.status !== 409) return;
+		const body = (await res.json().catch(() => null)) as { error?: string } | null;
+		return { block: true, reason: body?.error ?? "다른 세션이 이 컴퓨터의 화면을 쓰는 중입니다" };
+	});
+	pi.on("agent_end", (_event, ctx) => {
+		if (ctx.agent?.kind !== "sub") releaseScreen();
+	});
 	pi.on("session_shutdown", () => {
 		generation++;
 		clearInterval(timer ?? undefined);
 		timer = null;
+		releaseScreen();
 	});
 }

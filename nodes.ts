@@ -55,6 +55,8 @@ interface NodeInfo {
 	locked: boolean | null;
 	/** The agent holds the screen unlocked (a Screen Sharing connection) until then; null otherwise. */
 	unlockedUntil: number | null;
+	/** Who is using the screen right now (one at a time): a remote task's session or a session there. */
+	screenUser: { label: string; kind: "task" | "session" } | null;
 	hostsError: string | null;
 	update: { state: "idle" | "updating" | "failed"; targetVersion: string | null; error: string | null; at: number } | null;
 	/** The Bun binary running the agent: what macOS privacy settings must allow. */
@@ -182,6 +184,9 @@ async function sync(req: Request, targets: NodeTargets): Promise<Response> {
 		permissions: perms,
 		locked: typeof n.locked === "boolean" ? n.locked : null,
 		unlockedUntil: typeof n.unlockedUntil === "number" ? n.unlockedUntil : null,
+		screenUser: n.screenUser && typeof n.screenUser === "object" && typeof n.screenUser.label === "string"
+			? { label: str(n.screenUser.label, 120), kind: n.screenUser.kind === "task" ? "task" : "session" }
+			: null,
 		hostsError: str(n.hostsError, 500) || null,
 		update: n.update && typeof n.update === "object" && ["idle", "updating", "failed"].includes(n.update.state)
 			? { state: n.update.state, targetVersion: str(n.update.targetVersion, 40) || null, error: str(n.update.error, 1000) || null,
@@ -422,6 +427,8 @@ export async function startRemoteTask(opts: {
 	cwd?: string;
 	timeoutSec?: number;
 	model?: string;
+	/** The asking session's name, shown to others while this task has the screen. */
+	owner?: string;
 }): Promise<{ task: RemoteTask } | { error: string }> {
 	pruneTasks();
 	const node = pickNode(opts.computer);
@@ -436,7 +443,7 @@ export async function startRemoteTask(opts: {
 	tasks.set(id, task);
 	const r = await nodeCommand(node.info.id, "task", {
 		taskId: id, prompt: opts.prompt, key: opts.key, fresh: opts.fresh === true,
-		cwd: opts.cwd, timeoutSec: opts.timeoutSec, model: opts.model,
+		cwd: opts.cwd, timeoutSec: opts.timeoutSec, model: opts.model, owner: opts.owner,
 	});
 	if (!r.ok) {
 		tasks.delete(id);

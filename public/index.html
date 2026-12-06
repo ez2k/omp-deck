@@ -1576,6 +1576,8 @@ function nodeRow(n) {
 			n.online && n.locked && el("div", { class: "node-meta" }, el("span", { class: "warn" }, "화면 잠김 · 화면을 보거나 조작하는 작업은 잠금을 풀어야 합니다")),
 			n.online && !n.locked && n.unlockedUntil && el("div", { class: "node-meta" },
 				`잠금 해제 유지 중 · ${clockTime(n.unlockedUntil)}까지 (끝나면 다시 잠김)`),
+			n.online && n.screenUser && el("div", { class: "node-meta" },
+				`화면 사용 중: ${n.screenUser.kind === "task" ? "원격 작업" : "세션"} 「${n.screenUser.label}」 · 끝날 때까지 다른 세션은 화면을 쓸 수 없습니다`),
 			p && !(p.screen && p.accessibility) && n.runtime && el("div", { class: "node-meta" },
 				"시스템 설정 > 개인정보 보호 및 보안에서 허용할 프로그램: ", el("code", {}, n.runtime)),
 			n.hostsError && el("div", { class: "node-err" }, `세션 목록 오류: ${n.hostsError}`),

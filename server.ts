@@ -1407,6 +1407,10 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 			computer: typeof b.computer === "string" ? b.computer : null,
 			prompt,
 			key: typeof b.sessionId === "string" ? b.sessionId : "default",
+			owner: await allHosts().then(hosts => {
+				const h = hosts.find(h => h.sessionId === b.sessionId);
+				return h ? hostName(h) : undefined;
+			}, () => undefined),
 			fresh: b.fresh === true,
 			cwd: typeof b.cwd === "string" ? b.cwd : undefined,
 			timeoutSec: typeof b.timeoutSec === "number" ? b.timeoutSec : undefined,

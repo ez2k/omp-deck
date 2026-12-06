@@ -644,6 +644,42 @@ async function selfUpdate(hash: string | null): Promise<void> {
 	}
 }
 
+// ---------- the screen: one session drives it at a time ----------
+
+/**
+ * Who is using this computer's screen: a remote task (for the dashboard session that asked, held
+ * until it ends) or a session here using omp's computer tool (claimed by the dashboard extension
+ * before each use, released when its turn ends, and dropped after idling in case that never comes).
+ */
+interface ScreenLease {
+	key: string;
+	label: string;
+	kind: "task" | "session";
+	until: number | null;
+}
+let screenLease: ScreenLease | null = null;
+const SCREEN_IDLE_MS = 3 * 60_000;
+
+function screenHolder(): ScreenLease | null {
+	if (screenLease?.until && screenLease.until < Date.now()) screenLease = null;
+	return screenLease;
+}
+
+/** Takes (or keeps) the screen; returns whoever else holds it instead. */
+function claimScreen(key: string, label: string, kind: ScreenLease["kind"]): ScreenLease | null {
+	const h = screenHolder();
+	if (h && h.key !== key) return h;
+	screenLease = { key, label: label || h?.label || "다른 세션", kind, until: kind === "task" ? null : Date.now() + SCREEN_IDLE_MS };
+	return null;
+}
+
+function releaseScreen(key: string): void {
+	if (screenLease?.key === key) screenLease = null;
+}
+
+const screenBusy = (h: ScreenLease) =>
+	`${h.kind === "task" ? "원격 작업" : "세션"} 「${h.label}」이(가) 이 컴퓨터의 화면을 쓰는 중이라 지금은 쓸 수 없습니다. 그 작업이 끝난 뒤 다시 시도하세요`;
+
 // ---------- the dashboard's link into the sessions it starts ----------
 
 /** omp-web's `/internal/*` as the extensions call it, forwarded to the dashboard (`/node/internal/*`). */
@@ -656,6 +692,18 @@ const relay = Bun.serve({
 		if (req.headers.get("x-omp-web-token") !== RELAY_TOKEN) return Response.json({ error: "forbidden" }, { status: 403 });
 		const url = new URL(req.url);
 		if (!url.pathname.startsWith("/internal/")) return Response.json({ error: "not found" }, { status: 404 });
+		// The screen lease is this computer's own business: answered here.
+		if (url.pathname === "/internal/screen") {
+			const b = (req.method === "POST" ? await req.json().catch(() => ({})) : {}) as { key?: unknown; label?: unknown };
+			const key = typeof b.key === "string" ? b.key : url.searchParams.get("key") ?? "";
+			if (!key) return Response.json({ error: "key가 필요합니다" }, { status: 400 });
+			if (req.method === "DELETE") {
+				releaseScreen(key);
+				return Response.json({ ok: true });
+			}
+			const other = claimScreen(key, typeof b.label === "string" ? b.label.slice(0, 120) : "", "session");
+			return other ? Response.json({ error: screenBusy(other) }, { status: 409 }) : Response.json({ ok: true });
+		}
 		try {
 			const res = await fetch(`${SERVER}/node${url.pathname}${url.search}`, {
 				method: req.method,
@@ -1036,7 +1084,10 @@ function startTask(c: Command): Result {
 	const prompt = typeof c.prompt === "string" ? c.prompt.trim() : "";
 	const key = String(c.key ?? "default").replace(/[^\w-]/g, "").slice(0, 80) || "default";
 	if (!/^[\w-]{8,64}$/.test(taskId) || !prompt) return { ok: false, error: "작업 내용이 없습니다" };
-	if (runningTasks.size >= 2) return { ok: false, error: "이 컴퓨터에서 이미 작업 2개가 실행 중입니다" };
+	const holder = screenHolder();
+	if (holder?.key === `task:${key}`) return { ok: false, error: "이 세션이 맡긴 원격 작업이 아직 실행 중입니다. 끝난 뒤 다시 맡기세요" };
+	if (holder) return { ok: false, error: screenBusy(holder) };
+	claimScreen(`task:${key}`, typeof c.owner === "string" && c.owner ? c.owner.slice(0, 120) : "다른 세션", "task");
 	runningTasks.set(taskId, null); // listed as running from the very next sync on
 	void runTask(taskId, prompt, key, c);
 	return { ok: true };
@@ -1080,6 +1131,7 @@ async function runTask(taskId: string, prompt: string, key: string, c: Command):
 		out.error = err instanceof Error ? err.message : String(err);
 	} finally {
 		runningTasks.delete(taskId);
+		releaseScreen(`task:${key}`);
 	}
 	log(`작업 ${out.state} ${taskId}${out.error ? `: ${out.error}` : ""}`);
 	taskUpdates.push(out);
@@ -1149,7 +1201,9 @@ async function main() {
 				body: JSON.stringify({
 					node: { id, name, platform: process.platform, arch: process.arch, hostname: os.hostname(),
 						agentVersion: AGENT_VERSION, agentHash: SELF_HASH, managed: MANAGED, ompVersion: ompVer,
-						permissions: await permissions(), locked, unlockedUntil: unlockHold?.until ?? null, hostsError, update, runtime: process.execPath },
+						permissions: await permissions(), locked, unlockedUntil: unlockHold?.until ?? null,
+						screenUser: screenLease && screenHolder() && { label: screenLease.label, kind: screenLease.kind },
+						hostsError, update, runtime: process.execPath },
 					hosts,
 					dirs: await suggestedDirs(hosts),
 					results: sent,
