@@ -51,6 +51,8 @@ interface NodeInfo {
 	managed: boolean;
 	ompVersion: string | null;
 	permissions: { screen: boolean | null; accessibility: boolean | null } | null;
+	/** At the lock screen (macOS); null when unknown. */
+	locked: boolean | null;
 	hostsError: string | null;
 	update: { state: "idle" | "updating" | "failed"; targetVersion: string | null; error: string | null; at: number } | null;
 	/** The Bun binary running the agent: what macOS privacy settings must allow. */
@@ -90,7 +92,7 @@ async function extensionsHash(): Promise<string> {
 
 interface NodeCommand {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock";
 	[key: string]: unknown;
 }
 
@@ -176,6 +178,7 @@ async function sync(req: Request, targets: NodeTargets): Promise<Response> {
 		managed: n.managed === true,
 		ompVersion: str(n.ompVersion, 40) || null,
 		permissions: perms,
+		locked: typeof n.locked === "boolean" ? n.locked : null,
 		hostsError: str(n.hostsError, 500) || null,
 		update: n.update && typeof n.update === "object" && ["idle", "updating", "failed"].includes(n.update.state)
 			? { state: n.update.state, targetVersion: str(n.update.targetVersion, 40) || null, error: str(n.update.error, 1000) || null,
@@ -403,6 +406,7 @@ export function remoteComputers() {
 		name: n.info.name,
 		platform: n.info.platform,
 		permissions: n.info.permissions,
+		locked: n.info.locked ?? null,
 		runningTasks: [...tasks.values()].filter(t => t.nodeId === n.info.id && t.state === "running").length,
 	}));
 }

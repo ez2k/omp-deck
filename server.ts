@@ -2767,6 +2767,14 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			await rotateNodeToken();
 			return json({ ...(await nodesStatus(publicBaseUrl(url))), serverOmpVersion: await cachedOmpVersion() });
 		}
+		const nodeUnlock = /^\/api\/nodes\/([0-9a-f]{16})\/unlock$/.exec(pathname);
+		if (nodeUnlock && method === "POST") {
+			const { password } = await readJsonBody(req);
+			if (typeof password !== "string" || !password) return json({ error: "암호를 입력하세요" }, 400);
+			// Passed through to the agent for this one attempt; never logged or stored.
+			const r = await nodeCommand(nodeUnlock[1]!, "unlock", { password }, 45_000);
+			return r.ok ? json(r.data ?? {}) : json({ error: r.error }, 502);
+		}
 		const nodeAction = /^\/api\/nodes\/([0-9a-f]{16})\/(forget|permissions|update)$/.exec(pathname);
 		if (nodeAction && method === "POST") {
 			if (nodeAction[2] === "forget") return forgetNode(nodeAction[1]!) ? json({ ok: true }) : json({ error: "찾을 수 없습니다" }, 404);

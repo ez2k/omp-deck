@@ -11,7 +11,9 @@
  *
  * Env: OMP_WEB_URL (https://dashboard), OMP_WEB_NODE_TOKEN. Installed by `<dashboard>/node/install.sh`.
  */
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { Subprocess } from "bun";
@@ -216,6 +218,157 @@ function keepAwake(on: boolean) {
 	}
 }
 const wakeDisplay = () => IS_MAC && run(["caffeinate", "-u", "-t", "2"]).catch(() => {});
+
+// ---------- macOS: the screen lock, and unlocking it through Screen Sharing ----------
+
+/** Whether the console session sits at the lock screen (null: not a Mac, or unknown). */
+async function screenLocked(): Promise<boolean | null> {
+	if (!IS_MAC) return null;
+	const r = await run(["ioreg", "-n", "Root", "-d1", "-a"], 5_000).catch(() => null);
+	if (r?.code !== 0) return null;
+	return /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(r.stdout);
+}
+
+interface RfbConn {
+	read(n: number): Promise<Buffer>;
+	write(b: Uint8Array): void;
+	close(): void;
+}
+
+/** A TCP connection to the Mac's own Screen Sharing (VNC) with exact-length reads. */
+function rfbConnect(port: number): Promise<RfbConn> {
+	return new Promise((resolve, reject) => {
+		const sock = net.connect({ host: "127.0.0.1", port });
+		let buf = Buffer.alloc(0);
+		let want: { n: number; resolve: (b: Buffer) => void; reject: (e: Error) => void } | null = null;
+		let failed: Error | null = null;
+		const pump = () => {
+			if (!want || buf.length < want.n) return;
+			const w = want;
+			want = null;
+			const chunk = buf.subarray(0, w.n);
+			buf = buf.subarray(w.n);
+			w.resolve(chunk);
+		};
+		const fail = (err: Error) => {
+			failed ??= err;
+			const w = want;
+			want = null;
+			w?.reject(failed);
+		};
+		sock.on("data", d => {
+			buf = buf.length ? Buffer.concat([buf, d]) : d;
+			pump();
+		});
+		sock.on("error", (err: NodeJS.ErrnoException) => {
+			fail(err);
+			reject(err.code === "ECONNREFUSED" ? new Error("화면 공유가 꺼져 있습니다 (시스템 설정 > 일반 > 공유 > 화면 공유)") : err);
+		});
+		sock.on("close", () => fail(new Error("화면 공유 연결이 끊겼습니다")));
+		sock.setTimeout(15_000, () => sock.destroy(new Error("화면 공유가 응답하지 않습니다")));
+		sock.on("connect", () => resolve({
+			read: n => new Promise((res, rej) => {
+				if (failed) return rej(failed);
+				want = { n, resolve: res, reject: rej };
+				pump();
+			}),
+			write: b => void sock.write(b),
+			close: () => void sock.end(),
+		}));
+	});
+}
+
+const leftPad = (b: Buffer, len: number) => (b.length >= len ? b : Buffer.concat([Buffer.alloc(len - b.length), b]));
+const rfbKey = (keysym: number, down: boolean) => {
+	const b = Buffer.alloc(8);
+	b[0] = 4;
+	b[1] = down ? 1 : 0;
+	b.writeUInt32BE(keysym, 4);
+	return b;
+};
+/** X11 keysym of a character: Latin-1 as is, the rest as Unicode keysyms. */
+const keysymOf = (ch: string) => {
+	const cp = ch.codePointAt(0)!;
+	return (cp >= 0x20 && cp <= 0x7e) || (cp >= 0xa0 && cp <= 0xff) ? cp : 0x01000000 | cp;
+};
+
+/**
+ * Logs in to the Mac's Screen Sharing with this account (Apple's type-30 authentication: DH key
+ * agreement, then the user name and password AES-encrypted with the MD5 of the shared secret) and
+ * types the password into the lock screen. Screen Sharing injects input where apps cannot, at the
+ * lock screen too. The password is used for this one attempt and never stored.
+ */
+async function unlockScreen(password: string): Promise<Result> {
+	if (!IS_MAC) return { ok: false, error: "Mac에서만 화면 잠금을 풀 수 있습니다" };
+	if (!password || Buffer.byteLength(password) > 63 || /[\x00-\x1f\x7f]/.test(password)) return { ok: false, error: "암호가 올바르지 않습니다" };
+	if ((await screenLocked()) === false) return { ok: true, data: { already: true } };
+	await wakeDisplay();
+	// Screen Sharing wants the account's short name (os.userInfo() can come back "unknown" under Bun).
+	const user = (await run(["id", "-un"])).stdout.trim() || os.userInfo().username;
+	const c = await rfbConnect(5900);
+	try {
+		const version = (await c.read(12)).toString("latin1");
+		if (!version.startsWith("RFB ")) throw new Error("5900 포트에서 화면 공유가 아닌 서비스가 응답했습니다");
+		c.write(Buffer.from("RFB 003.008\n", "latin1"));
+		const count = (await c.read(1))[0]!;
+		if (count === 0) {
+			const len = (await c.read(4)).readUInt32BE(0);
+			throw new Error(`화면 공유가 연결을 거부했습니다: ${(await c.read(Math.min(len, 1000))).toString()}`);
+		}
+		const types = [...(await c.read(count))];
+		if (!types.includes(30)) throw new Error(`화면 공유가 Mac 계정 로그인을 받지 않습니다 (인증 방식 ${types.join(", ")})`);
+		c.write(Uint8Array.of(30));
+		const head = await c.read(4);
+		const keyLen = head.readUInt16BE(2);
+		const prime = await c.read(keyLen);
+		const serverPub = await c.read(keyLen);
+		const dh = crypto.createDiffieHellman(prime, head.subarray(0, 2));
+		const pub = leftPad(dh.generateKeys(), keyLen);
+		const secret = leftPad(dh.computeSecret(serverPub), keyLen);
+		const creds = crypto.randomBytes(128);
+		for (const [offset, text] of [[0, user], [64, password]] as const) {
+			const bytes = Buffer.from(text, "utf8");
+			bytes.copy(creds, offset, 0, 63);
+			creds[offset + Math.min(bytes.length, 63)] = 0;
+		}
+		const cipher = crypto.createCipheriv("aes-128-ecb", crypto.createHash("md5").update(secret).digest(), null);
+		cipher.setAutoPadding(false);
+		c.write(Buffer.concat([cipher.update(creds), cipher.final(), pub]));
+		if ((await c.read(4)).readUInt32BE(0) !== 0) throw new Error("Mac 암호가 맞지 않거나, 화면 공유에서 이 계정의 접근을 허용하지 않았습니다");
+		c.write(Uint8Array.of(1)); // ClientInit: share the screen, do not take it over
+		const init = await c.read(24);
+		const nameLen = init.readUInt32BE(20);
+		if (nameLen) await c.read(nameLen);
+		// A pointer move and a Shift press wake the lock screen and bring up its password field.
+		const pointer = Buffer.alloc(6);
+		pointer[0] = 5;
+		pointer.writeUInt16BE(init.readUInt16BE(0) >> 1, 2);
+		pointer.writeUInt16BE(init.readUInt16BE(2) >> 1, 4);
+		c.write(pointer);
+		c.write(rfbKey(0xffe1, true));
+		c.write(rfbKey(0xffe1, false));
+		await sleep(1500);
+		for (const ch of password) {
+			const ks = keysymOf(ch);
+			c.write(rfbKey(ks, true));
+			c.write(rfbKey(ks, false));
+			await sleep(40);
+		}
+		c.write(rfbKey(0xff0d, true));
+		c.write(rfbKey(0xff0d, false));
+		await sleep(500);
+	} finally {
+		c.close();
+	}
+	for (let i = 0; i < 16; i++) {
+		await sleep(500);
+		if ((await screenLocked()) === false) {
+			log("화면 공유로 화면 잠금을 풀었습니다");
+			return { ok: true };
+		}
+	}
+	return { ok: false, error: "암호를 입력했지만 화면이 아직 잠겨 있습니다. Mac 화면을 확인하세요" };
+}
 
 // ---------- updates: omp follows the dashboard's version; the agent replaces itself ----------
 
@@ -497,7 +650,7 @@ async function sessionCommand(extra: string): Promise<string> {
 
 interface Command {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock";
 	[key: string]: unknown;
 }
 type Result = { ok: true; data?: unknown } | { ok: false; error: string; code?: string };
@@ -548,6 +701,7 @@ async function handle(c: Command): Promise<Result> {
 	try {
 		if (c.type === "new") return await startSession(c);
 		if (c.type === "permissions") return { ok: true, data: await requestPermissions() };
+		if (c.type === "unlock") return await unlockScreen(typeof c.password === "string" ? c.password : "");
 		if (c.type === "dirs") return await listDirs(String(c.path ?? ""));
 		if (c.type === "task") return startTask(c);
 		if (c.type === "task-cancel") return cancelTask(String(c.taskId ?? ""));
@@ -825,7 +979,11 @@ async function runTask(taskId: string, prompt: string, key: string, c: Command):
 		const model = typeof c.model === "string" && c.model ? ["--model", c.model] : [];
 		log(`작업 시작 ${taskId} (${key}): ${prompt.slice(0, 80)}`);
 		if (!runningTasks.has(taskId)) throw new Error("시작 전에 취소되었습니다");
-		const proc = Bun.spawn([OMP, "-p", "--config", OVERLAY, "--session-dir", dir, "-c", ...model, prompt], {
+		// The remote agent cannot see or drive a locked screen: say so up front instead of letting it flounder.
+		const note = (await screenLocked())
+			? "\n\n(참고: 지금 이 Mac의 화면이 잠겨 있어 화면을 보거나 조작할 수 없습니다. 화면이 필요한 일이면 시도하지 말고 화면이 잠겨 있어 할 수 없다고 바로 답하세요. 사용자는 대시보드의 원격 컴퓨터 창에서 잠금을 풀 수 있습니다.)"
+			: "";
+		const proc = Bun.spawn([OMP, "-p", "--config", OVERLAY, "--session-dir", dir, "-c", ...model, prompt + note], {
 			cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: { ...process.env, ...brokerEnv() },
 		});
 		runningTasks.set(taskId, proc);
@@ -910,7 +1068,7 @@ async function main() {
 				body: JSON.stringify({
 					node: { id, name, platform: process.platform, arch: process.arch, hostname: os.hostname(),
 						agentVersion: AGENT_VERSION, agentHash: SELF_HASH, managed: MANAGED, ompVersion: ompVer,
-						permissions: await permissions(), hostsError, update, runtime: process.execPath },
+						permissions: await permissions(), locked: await screenLocked(), hostsError, update, runtime: process.execPath },
 					hosts,
 					dirs: await suggestedDirs(hosts),
 					results: sent,

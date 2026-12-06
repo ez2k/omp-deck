@@ -272,6 +272,8 @@ dialog#doc-dialog { height: 92dvh; }
 .doc-head [data-close], .doc-head #doc-download, .doc-head #doc-copy-path, .doc-head #doc-upload { order: 3; }
 .doc-upload-status { margin: 0 .75rem .5rem; padding: .45rem .6rem; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #doc-dialog.dropping .doc-layout { outline: 2px dashed var(--accent); outline-offset: -6px; }
+/* A password field the browser's password manager leaves alone (it is the Mac's, not this site's). */
+input.secret { -webkit-text-security: disc; text-security: disc; }
 .media-view { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
 .media-view video { width: 100%; max-height: 68dvh; border-radius: 8px; background: #000; }
 .media-view audio { width: min(100%, 560px); margin-top: 2rem; }
@@ -777,11 +779,29 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		</ol>
 		<div class="install-cmd"><code id="nodes-install">불러오는 중…</code><button type="button" id="nodes-copy" title="복사"><svg class="i"><use href="#i-copy"/></svg></button></div>
 		<p class="nodes-note">Mac의 omp는 이 서버와 같은 버전으로 자동으로 맞춰지고(서버가 업데이트되면 따라감), 예전 버전으로 돌던 세션은 쉬고 있을 때 대화를 이어서 다시 시작됩니다. 연결 프로그램도 서버에서 바뀌면 스스로 새 버전으로 바뀝니다.</p>
-		<p class="nodes-note">명령에 연결 토큰이 들어 있습니다(대시보드 로그인 토큰과는 별개). 유출되었다면 토큰을 재발급하고 각 Mac에서 명령을 다시 실행하세요. 연결 프로그램은 Mac이 잠자기에 들어가지 않게 막고(화면은 평소처럼 꺼짐), 작업이 오면 화면을 깨웁니다. 다만 화면이 잠겨 있으면 조작할 수 없으니, 원격으로 쓸 Mac은 시스템 설정 &gt; 잠금 화면에서 암호 요구를 늦추거나 꺼 두세요. 뚜껑을 닫은 MacBook은 외부 모니터 없이는 잠듭니다.</p>
+		<p class="nodes-note">명령에 연결 토큰이 들어 있습니다(대시보드 로그인 토큰과는 별개). 유출되었다면 토큰을 재발급하고 각 Mac에서 명령을 다시 실행하세요. 연결 프로그램은 Mac이 잠자기에 들어가지 않게 막고(화면은 평소처럼 꺼짐), 작업이 오면 화면을 깨웁니다. 화면이 잠겨 있으면 위 목록에 <b>화면 잠김</b>이 뜨고, Mac에서 화면 공유가 켜져 있으면 <b>잠금 해제</b>로 Mac 암호를 넣어 풀 수 있습니다(암호는 저장하지 않음). 뚜껑을 닫은 MacBook은 외부 모니터 없이는 잠듭니다.</p>
 	</div>
 	<div class="dlg-foot">
 		<span class="msg" id="nodes-error"></span>
 		<button type="button" class="danger" id="nodes-rotate">토큰 재발급</button>
+	</div>
+</dialog>
+
+<dialog id="unlock-dialog" class="modal">
+	<div class="dlg-head">
+		<h2 id="unlock-title">화면 잠금 해제</h2>
+		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
+	</div>
+	<div class="dlg-body">
+		<p class="muted relay-intro">Mac의 화면 공유로 접속해 잠금 화면에 Mac 로그인 암호를 입력합니다. 암호는 이번 한 번만 Mac에 전달하고 어디에도 저장하지 않습니다.</p>
+		<form class="grid" id="unlock-form" autocomplete="off">
+			<label class="full"><span>Mac 로그인 암호</span><input type="text" class="secret" id="unlock-password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+		</form>
+	</div>
+	<div class="dlg-foot">
+		<span class="msg" id="unlock-error"></span>
+		<button type="button" data-close>취소</button>
+		<button type="submit" class="primary" form="unlock-form" id="unlock-submit">잠금 해제</button>
 	</div>
 </dialog>
 
@@ -1547,6 +1567,7 @@ function nodeRow(n) {
 						`omp ${n.ompVersion}${mismatch ? ` (서버 ${state.serverOmpVersion}와 다름)` : ""}`)
 					: el("span", { class: "warn" }, "omp를 찾을 수 없음")),
 			p && el("div", { class: "node-perms" }, perm("화면 기록", p.screen), perm("손쉬운 사용", p.accessibility)),
+			n.online && n.locked && el("div", { class: "node-meta" }, el("span", { class: "warn" }, "화면 잠김 · 화면을 보거나 조작하는 작업은 잠금을 풀어야 합니다")),
 			p && !(p.screen && p.accessibility) && n.runtime && el("div", { class: "node-meta" },
 				"시스템 설정 > 개인정보 보호 및 보안에서 허용할 프로그램: ", el("code", {}, n.runtime)),
 			n.hostsError && el("div", { class: "node-err" }, `세션 목록 오류: ${n.hostsError}`),
@@ -1558,6 +1579,8 @@ function nodeRow(n) {
 				n.managed ? "연결 프로그램을 새 버전으로 바꾸는 중…" : "연결 프로그램이 예전 버전입니다. 설치 명령을 Mac에서 다시 실행하세요")),
 		),
 		el("div", { class: "node-actions" },
+			n.online && n.locked &&
+				el("button", { type: "button", class: "primary", onclick: () => openUnlock(n) }, "잠금 해제"),
 			n.online && p && !(p.screen && p.accessibility) &&
 				el("button", { type: "button", class: "primary", onclick: ev => requestNodePermissions(n, ev.currentTarget) }, "권한 요청"),
 			// Agents before version 2 cannot update omp; they need the install command run again.
@@ -1592,6 +1615,37 @@ async function requestNodePermissions(n, btn) {
 		btn.disabled = false;
 	}
 }
+
+const unlockDialog = $("unlock-dialog");
+function openUnlock(n) {
+	unlockDialog.dataset.node = n.id;
+	$("unlock-title").textContent = `화면 잠금 해제 — ${n.name}`;
+	$("unlock-error").textContent = "";
+	$("unlock-password").value = "";
+	$("unlock-submit").disabled = false;
+	unlockDialog.showModal();
+	$("unlock-password").focus();
+}
+$("unlock-form").addEventListener("submit", async ev => {
+	ev.preventDefault();
+	const input = $("unlock-password");
+	const password = input.value;
+	if (!password) return;
+	$("unlock-submit").disabled = true;
+	$("unlock-error").textContent = "Mac에 입력하는 중…";
+	try {
+		const res = await api(`/api/nodes/${unlockDialog.dataset.node}/unlock`, { body: { password } });
+		input.value = "";
+		unlockDialog.close();
+		toast(res.already ? "이미 잠금이 풀려 있습니다" : "화면 잠금을 풀었습니다");
+		await loadNodes();
+	} catch (err) {
+		$("unlock-error").textContent = err.message;
+		$("unlock-submit").disabled = false;
+		input.select();
+	}
+});
+unlockDialog.addEventListener("close", () => { $("unlock-password").value = ""; });
 
 async function forgetRemote(n) {
 	if (!confirm(`${n.name}을(를) 목록에서 지울까요? 다시 연결되면 자동으로 다시 나타납니다.`)) return;
