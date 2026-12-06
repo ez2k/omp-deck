@@ -232,6 +232,8 @@ async function screenLocked(): Promise<boolean | null> {
 interface RfbConn {
 	read(n: number): Promise<Buffer>;
 	write(b: Uint8Array): void;
+	/** From here on incoming data is discarded and an idle connection is fine; `onClose` runs once it ends. */
+	hold(onClose: () => void): void;
 	close(): void;
 }
 
@@ -242,6 +244,7 @@ function rfbConnect(port: number): Promise<RfbConn> {
 		let buf = Buffer.alloc(0);
 		let want: { n: number; resolve: (b: Buffer) => void; reject: (e: Error) => void } | null = null;
 		let failed: Error | null = null;
+		let held = false;
 		const pump = () => {
 			if (!want || buf.length < want.n) return;
 			const w = want;
@@ -257,6 +260,7 @@ function rfbConnect(port: number): Promise<RfbConn> {
 			w?.reject(failed);
 		};
 		sock.on("data", d => {
+			if (held) return;
 			buf = buf.length ? Buffer.concat([buf, d]) : d;
 			pump();
 		});
@@ -273,23 +277,33 @@ function rfbConnect(port: number): Promise<RfbConn> {
 				pump();
 			}),
 			write: b => void sock.write(b),
-			close: () => void sock.end(),
+			hold: onClose => {
+				held = true;
+				buf = Buffer.alloc(0);
+				sock.setTimeout(0);
+				sock.setKeepAlive(true, 30_000);
+				sock.once("close", onClose);
+			},
+			close: () => void sock.destroy(),
 		}));
 	});
 }
 
 const leftPad = (b: Buffer, len: number) => (b.length >= len ? b : Buffer.concat([Buffer.alloc(len - b.length), b]));
-/**
- * Apple's EncryptedInputEvent (type 0x10): one AES-128-ECB block under the key the login produced,
- * byte 0 0xff for a key, byte 1 down, bytes 2–5 the keysym. While the Mac's focus is in a password
- * field (the lock screen) it drops plain RFB key events ("ignore key event") and takes only these.
- */
-const encryptedKey = (cipher: crypto.Cipher, keysym: number, down: boolean) => {
-	const block = Buffer.alloc(16);
-	block[0] = 0xff;
-	block[1] = down ? 1 : 0;
-	block.writeUInt32BE(keysym, 2);
-	return Buffer.concat([Uint8Array.of(0x10, 0), cipher.update(block)]);
+const rfbKey = (keysym: number, down: boolean) => {
+	const b = Buffer.alloc(8);
+	b[0] = 4;
+	b[1] = down ? 1 : 0;
+	b.writeUInt32BE(keysym, 4);
+	return b;
+};
+const rfbPointer = (x: number, y: number, buttons: number) => {
+	const b = Buffer.alloc(6);
+	b[0] = 5;
+	b[1] = buttons;
+	b.writeUInt16BE(x, 2);
+	b.writeUInt16BE(y, 4);
+	return b;
 };
 /** X11 keysym of a character: Latin-1 as is, the rest as Unicode keysyms. */
 const keysymOf = (ch: string) => {
@@ -298,19 +312,44 @@ const keysymOf = (ch: string) => {
 };
 
 /**
- * Logs in to the Mac's Screen Sharing with this account (Apple's type-30 authentication: DH key
- * agreement, then the user name and password AES-encrypted with the MD5 of the shared secret) and
- * types the password into the lock screen. Screen Sharing injects input where apps cannot, at the
- * lock screen too. The password is used for this one attempt and never stored.
+ * The Screen Sharing connection that unlocked the screen. macOS locks the screen again the moment
+ * that viewer disconnects, so it stays open (doing nothing) until `until`, a "lock again" from the
+ * dashboard, or the agent exiting. The display is kept awake meanwhile so it does not lock on sleep.
  */
-async function unlockScreen(password: string): Promise<Result> {
+let unlockHold: { conn: RfbConn; since: number; until: number; timer: ReturnType<typeof setTimeout>; caffeinate: Subprocess } | null = null;
+const UNLOCK_HOLD_MAX_MS = 12 * 3_600_000;
+
+function endUnlockHold(reason: string): void {
+	const h = unlockHold;
+	if (!h) return;
+	unlockHold = null;
+	clearTimeout(h.timer);
+	h.caffeinate.kill();
+	h.conn.close();
+	log(`화면 잠금 해제 유지를 끝냈습니다 (${reason}); Mac이 다시 잠깁니다`);
+}
+
+/**
+ * Logs in to the Mac's Screen Sharing with this account (Apple's type-30 authentication: DH key
+ * agreement, then the user name and password AES-encrypted with the MD5 of the shared secret), wakes
+ * the lock screen, focuses and clears its password field and types the password; Screen Sharing
+ * injects input where apps cannot, at the lock screen too. The viewer must have set its encodings
+ * first, as any real viewer does. The password is used for this one attempt and never stored.
+ */
+async function unlockScreen(password: string, holdMs: number): Promise<Result> {
 	if (!IS_MAC) return { ok: false, error: "Mac에서만 화면 잠금을 풀 수 있습니다" };
 	if (!password || Buffer.byteLength(password) > 63 || /[\x00-\x1f\x7f]/.test(password)) return { ok: false, error: "암호가 올바르지 않습니다" };
-	if ((await screenLocked()) === false) return { ok: true, data: { already: true } };
+	const ms = Math.min(Math.max(holdMs, 60_000), UNLOCK_HOLD_MAX_MS);
+	if ((await screenLocked()) === false) {
+		if (unlockHold) extendUnlockHold(ms);
+		return { ok: true, data: { already: true, until: unlockHold?.until ?? null } };
+	}
+	endUnlockHold("다시 잠금 해제");
 	await wakeDisplay();
 	// Screen Sharing wants the account's short name (os.userInfo() can come back "unknown" under Bun).
 	const user = (await run(["id", "-un"])).stdout.trim() || os.userInfo().username;
 	const c = await rfbConnect(5900);
+	let keep = false;
 	try {
 		const version = (await c.read(12)).toString("latin1");
 		if (!version.startsWith("RFB ")) throw new Error("5900 포트에서 화면 공유가 아닌 서비스가 응답했습니다");
@@ -336,46 +375,69 @@ async function unlockScreen(password: string): Promise<Result> {
 			bytes.copy(creds, offset, 0, 63);
 			creds[offset + Math.min(bytes.length, 63)] = 0;
 		}
-		const key = crypto.createHash("md5").update(secret).digest();
-		const cipher = crypto.createCipheriv("aes-128-ecb", key, null);
+		const cipher = crypto.createCipheriv("aes-128-ecb", crypto.createHash("md5").update(secret).digest(), null);
 		cipher.setAutoPadding(false);
 		c.write(Buffer.concat([cipher.update(creds), cipher.final(), pub]));
 		if ((await c.read(4)).readUInt32BE(0) !== 0) throw new Error("Mac 암호가 맞지 않거나, 화면 공유에서 이 계정의 접근을 허용하지 않았습니다");
 		c.write(Uint8Array.of(1)); // ClientInit: share the screen, do not take it over
 		const init = await c.read(24);
+		const width = init.readUInt16BE(0);
+		const height = init.readUInt16BE(2);
 		const nameLen = init.readUInt32BE(20);
 		if (nameLen) await c.read(nameLen);
-		const keys = crypto.createCipheriv("aes-128-ecb", key, null);
-		keys.setAutoPadding(false);
-		const press = (keysym: number) => {
-			c.write(encryptedKey(keys, keysym, true));
-			c.write(encryptedKey(keys, keysym, false));
+		let closed = false;
+		c.hold(() => {
+			closed = true;
+			if (unlockHold?.conn === c) endUnlockHold("화면 공유 연결이 끊김");
+		});
+		// SetEncodings [Raw]: until the viewer has described itself the Mac drops its keys ("ignore key event").
+		const encodings = Buffer.alloc(8);
+		encodings[0] = 2;
+		encodings.writeUInt16BE(1, 2);
+		c.write(encodings);
+		const press = async (keysym: number, pause = 40) => {
+			c.write(rfbKey(keysym, true));
+			c.write(rfbKey(keysym, false));
+			await sleep(pause);
 		};
-		// A pointer move and a Shift press wake the lock screen and bring up its password field.
-		const pointer = Buffer.alloc(6);
-		pointer[0] = 5;
-		pointer.writeUInt16BE(init.readUInt16BE(0) >> 1, 2);
-		pointer.writeUInt16BE(init.readUInt16BE(2) >> 1, 4);
-		c.write(pointer);
-		press(0xffe1);
-		await sleep(1500);
-		for (const ch of password) {
-			press(keysymOf(ch));
-			await sleep(40);
+		// Shift wakes the lock screen without typing; a click focuses the password field, which is then
+		// cleared (a wake key or an earlier attempt can leave characters in it).
+		await press(0xffe1, 1500);
+		const x = width >> 1;
+		const y = Math.round(height * 0.904);
+		c.write(rfbPointer(x, y, 0));
+		await sleep(200);
+		c.write(rfbPointer(x, y, 1));
+		await sleep(120);
+		c.write(rfbPointer(x, y, 0));
+		await sleep(1200);
+		for (let i = 0; i < 24; i++) await press(0xff08, 30);
+		for (let i = 0; i < 24; i++) await press(0xffff, 30);
+		await sleep(300);
+		for (const ch of password) await press(keysymOf(ch));
+		await sleep(600);
+		await press(0xff0d, 0);
+		for (let i = 0; i < 20 && !closed; i++) {
+			await sleep(500);
+			if ((await screenLocked()) !== false) continue;
+			const caffeinate = Bun.spawn(["caffeinate", "-d"], { stdout: "ignore", stderr: "ignore" });
+			unlockHold = { conn: c, since: Date.now(), until: 0, timer: setTimeout(() => {}, 0), caffeinate };
+			extendUnlockHold(ms);
+			keep = true;
+			log(`화면 공유로 화면 잠금을 풀었습니다 (${Math.round(ms / 60_000)}분 유지)`);
+			return { ok: true, data: { until: unlockHold.until } };
 		}
-		press(0xff0d);
-		await sleep(500);
+		throw new Error(closed ? "화면 공유 연결이 끊겼습니다" : "암호를 입력했지만 화면이 아직 잠겨 있습니다. Mac 화면을 확인하세요");
 	} finally {
-		c.close();
+		if (!keep) c.close();
 	}
-	for (let i = 0; i < 16; i++) {
-		await sleep(500);
-		if ((await screenLocked()) === false) {
-			log("화면 공유로 화면 잠금을 풀었습니다");
-			return { ok: true };
-		}
-	}
-	return { ok: false, error: "암호를 입력했지만 화면이 아직 잠겨 있습니다. Mac 화면을 확인하세요" };
+}
+
+function extendUnlockHold(ms: number): void {
+	if (!unlockHold) return;
+	clearTimeout(unlockHold.timer);
+	unlockHold.until = Date.now() + ms;
+	unlockHold.timer = setTimeout(() => endUnlockHold("유지 시간이 끝남"), ms);
 }
 
 // ---------- updates: omp follows the dashboard's version; the agent replaces itself ----------
@@ -563,7 +625,8 @@ let selfUpdateFailed: { hash: string; at: number } | null = null;
 
 /** Swaps in the dashboard's agent.ts and exits; launchd starts the new one. Sessions keep running. */
 async function selfUpdate(hash: string | null): Promise<void> {
-	if (!MANAGED || !hash || hash === SELF_HASH || update.state === "updating" || restarting.size || runningTasks.size || receiving) return;
+	// Exiting would drop the Screen Sharing connection holding the screen unlocked (the Mac relocks).
+	if (!MANAGED || !hash || hash === SELF_HASH || update.state === "updating" || restarting.size || runningTasks.size || receiving || unlockHold) return;
 	if (selfUpdateFailed?.hash === hash && Date.now() - selfUpdateFailed.at < 10 * 60_000) return;
 	try {
 		const res = await fetch(`${SERVER}/node/agent.ts`, { headers: { Authorization: `Bearer ${TOKEN}` }, signal: AbortSignal.timeout(30_000) });
@@ -658,7 +721,7 @@ async function sessionCommand(extra: string): Promise<string> {
 
 interface Command {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock" | "lock";
 	[key: string]: unknown;
 }
 type Result = { ok: true; data?: unknown } | { ok: false; error: string; code?: string };
@@ -709,7 +772,11 @@ async function handle(c: Command): Promise<Result> {
 	try {
 		if (c.type === "new") return await startSession(c);
 		if (c.type === "permissions") return { ok: true, data: await requestPermissions() };
-		if (c.type === "unlock") return await unlockScreen(typeof c.password === "string" ? c.password : "");
+		if (c.type === "unlock") return await unlockScreen(typeof c.password === "string" ? c.password : "", typeof c.holdMs === "number" ? c.holdMs : 3_600_000);
+		if (c.type === "lock") {
+			endUnlockHold("대시보드에서 다시 잠금");
+			return { ok: true };
+		}
 		if (c.type === "dirs") return await listDirs(String(c.path ?? ""));
 		if (c.type === "task") return startTask(c);
 		if (c.type === "task-cancel") return cancelTask(String(c.taskId ?? ""));
@@ -1072,13 +1139,17 @@ async function main() {
 				hostsError = err instanceof Error ? err.message : String(err);
 			}
 			keepAwake(true); // re-held if caffeinate ever exits
+			const lockCheckAt = Date.now();
+			const locked = await screenLocked();
+			// Locked at the Mac itself meanwhile: holding the viewer open no longer serves anything.
+			if (locked && unlockHold && unlockHold.since < lockCheckAt) endUnlockHold("Mac에서 잠금");
 			const res = await fetch(`${SERVER}/node/sync`, {
 				method: "POST",
 				headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
 				body: JSON.stringify({
 					node: { id, name, platform: process.platform, arch: process.arch, hostname: os.hostname(),
 						agentVersion: AGENT_VERSION, agentHash: SELF_HASH, managed: MANAGED, ompVersion: ompVer,
-						permissions: await permissions(), locked: await screenLocked(), hostsError, update, runtime: process.execPath },
+						permissions: await permissions(), locked, unlockedUntil: unlockHold?.until ?? null, hostsError, update, runtime: process.execPath },
 					hosts,
 					dirs: await suggestedDirs(hosts),
 					results: sent,

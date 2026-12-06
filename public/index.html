@@ -793,9 +793,15 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="dlg-body">
-		<p class="muted relay-intro">Mac의 화면 공유로 접속해 잠금 화면에 Mac 로그인 암호를 입력합니다. 암호는 이번 한 번만 Mac에 전달하고 어디에도 저장하지 않습니다.</p>
+		<p class="muted relay-intro">Mac의 화면 공유로 접속해 잠금 화면에 Mac 로그인 암호를 입력합니다. macOS는 화면 공유 연결이 끊기면 바로 다시 잠그므로, 정한 시간 동안 연결을 열어 둔 채로 잠금 해제를 유지합니다(그동안 화면도 꺼지지 않음). 암호는 이번 한 번만 Mac에 전달하고 어디에도 저장하지 않습니다.</p>
 		<form class="grid" id="unlock-form" autocomplete="off">
 			<label class="full"><span>Mac 로그인 암호</span><input type="text" class="secret" id="unlock-password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+			<label class="full"><span>잠금 해제 유지</span><select id="unlock-hold">
+				<option value="30">30분</option>
+				<option value="60" selected>1시간</option>
+				<option value="180">3시간</option>
+				<option value="480">8시간</option>
+			</select></label>
 		</form>
 	</div>
 	<div class="dlg-foot">
@@ -1568,6 +1574,8 @@ function nodeRow(n) {
 					: el("span", { class: "warn" }, "omp를 찾을 수 없음")),
 			p && el("div", { class: "node-perms" }, perm("화면 기록", p.screen), perm("손쉬운 사용", p.accessibility)),
 			n.online && n.locked && el("div", { class: "node-meta" }, el("span", { class: "warn" }, "화면 잠김 · 화면을 보거나 조작하는 작업은 잠금을 풀어야 합니다")),
+			n.online && !n.locked && n.unlockedUntil && el("div", { class: "node-meta" },
+				`잠금 해제 유지 중 · ${clockTime(n.unlockedUntil)}까지 (끝나면 다시 잠김)`),
 			p && !(p.screen && p.accessibility) && n.runtime && el("div", { class: "node-meta" },
 				"시스템 설정 > 개인정보 보호 및 보안에서 허용할 프로그램: ", el("code", {}, n.runtime)),
 			n.hostsError && el("div", { class: "node-err" }, `세션 목록 오류: ${n.hostsError}`),
@@ -1581,6 +1589,8 @@ function nodeRow(n) {
 		el("div", { class: "node-actions" },
 			n.online && n.locked &&
 				el("button", { type: "button", class: "primary", onclick: () => openUnlock(n) }, "잠금 해제"),
+			n.online && !n.locked && n.unlockedUntil &&
+				el("button", { type: "button", onclick: ev => lockRemote(n, ev.currentTarget) }, "다시 잠그기"),
 			n.online && p && !(p.screen && p.accessibility) &&
 				el("button", { type: "button", class: "primary", onclick: ev => requestNodePermissions(n, ev.currentTarget) }, "권한 요청"),
 			// Agents before version 2 cannot update omp; they need the install command run again.
@@ -1634,10 +1644,10 @@ $("unlock-form").addEventListener("submit", async ev => {
 	$("unlock-submit").disabled = true;
 	$("unlock-error").textContent = "Mac에 입력하는 중…";
 	try {
-		const res = await api(`/api/nodes/${unlockDialog.dataset.node}/unlock`, { body: { password } });
+		const res = await api(`/api/nodes/${unlockDialog.dataset.node}/unlock`, { body: { password, holdMinutes: Number($("unlock-hold").value) } });
 		input.value = "";
 		unlockDialog.close();
-		toast(res.already ? "이미 잠금이 풀려 있습니다" : "화면 잠금을 풀었습니다");
+		toast(res.already ? "이미 잠금이 풀려 있습니다" : `화면 잠금을 풀었습니다 (${clockTime(res.until)}까지 유지)`);
 		await loadNodes();
 	} catch (err) {
 		$("unlock-error").textContent = err.message;
@@ -1646,6 +1656,20 @@ $("unlock-form").addEventListener("submit", async ev => {
 	}
 });
 unlockDialog.addEventListener("close", () => { $("unlock-password").value = ""; });
+
+const clockTime = ms => new Date(ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+
+async function lockRemote(n, btn) {
+	btn.disabled = true;
+	try {
+		await api(`/api/nodes/${n.id}/lock`, { body: {} });
+		toast(`${n.name}을(를) 다시 잠갔습니다`);
+		await loadNodes();
+	} catch (err) {
+		toast(err.message, true);
+		btn.disabled = false;
+	}
+}
 
 async function forgetRemote(n) {
 	if (!confirm(`${n.name}을(를) 목록에서 지울까요? 다시 연결되면 자동으로 다시 나타납니다.`)) return;
