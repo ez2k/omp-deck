@@ -350,22 +350,22 @@ async function waitForExit(pid: number, ms: number): Promise<boolean> {
 async function restartSession(h: Host): Promise<string | null> {
 	restarting.add(h.instanceId);
 	let paneId = "";
-	let paneRoot = false;
 	try {
-		const r = await run([TMUX, "list-panes", "-t", h.tmux!, "-F", "#{pane_pid} #{pane_id}"]);
-		const [pid, id] = r.stdout.trim().split("\n")[0]?.split(" ") ?? [];
-		if (!id) throw new Error("tmux 창을 찾을 수 없습니다");
-		paneId = id;
-		paneRoot = Number(pid) === h.pid;
+		const r = await run([TMUX, "list-panes", "-t", h.tmux!, "-F", "#{pane_id}"]);
+		paneId = r.stdout.trim().split("\n")[0] ?? "";
+		if (!paneId) throw new Error("tmux 창을 찾을 수 없습니다");
 		log(`${h.tmux}: 새 omp로 다시 시작합니다`);
-		if (paneRoot) await run([TMUX, "set-option", "-p", "-t", paneId, "remain-on-exit", "on"]);
+		// Keep the pane alive after omp exits so it can be respawned in place.
+		await run([TMUX, "set-option", "-p", "-t", paneId, "remain-on-exit", "on"]);
 		process.kill(h.pid, "SIGTERM");
 		if (!(await waitForExit(h.pid, 20_000))) throw new Error("omp가 20초 안에 종료되지 않았습니다");
 		// Look up after exit: a session file is only written once the conversation has content.
 		const file = await findSessionFile(h.sessionId);
 		if (!file) log(`${h.tmux}: 저장된 대화가 없어 새 세션으로 시작합니다`);
 		const cmd = await sessionCommand(file ? ` --restore ${q(file)}` : "");
-		if (paneRoot) await run([TMUX, "respawn-pane", "-t", paneId, "-c", h.cwd, cmd]);
+		// omp ran as the pane itself or under `sh -c` (the pane ends with it): start it in its place.
+		// Under an interactive shell the pane lives on: type the command back into it.
+		if (await paneEnded(paneId)) await run([TMUX, "respawn-pane", "-t", paneId, "-c", h.cwd, execCommand(cmd)]);
 		else {
 			await run([TMUX, "send-keys", "-t", paneId, "-l", `cd ${q(h.cwd)} && ${cmd}`]);
 			await run([TMUX, "send-keys", "-t", paneId, "Enter"]);
@@ -375,11 +375,27 @@ async function restartSession(h: Host): Promise<string | null> {
 		log(`${h.tmux}: 재시작 실패:`, message);
 		return message;
 	} finally {
-		if (paneRoot && paneId) await run([TMUX, "set-option", "-p", "-t", paneId, "remain-on-exit", "off"]).catch(() => {});
+		if (paneId) await run([TMUX, "set-option", "-p", "-t", paneId, "remain-on-exit", "off"]).catch(() => {});
 		restarting.delete(h.instanceId);
 		idleSince.delete(h.instanceId);
 	}
 	return null;
+}
+
+/** Whether the pane's own process has exited (kept by remain-on-exit); a wrapping `sh -c` may take a moment. */
+async function paneEnded(paneId: string): Promise<boolean> {
+	for (let i = 0; i < 8; i++) {
+		const r = await run([TMUX, "display-message", "-p", "-t", paneId, "#{pane_dead}"]);
+		if (r.code !== 0) throw new Error("tmux 창이 사라졌습니다");
+		if (r.stdout.trim() === "1") return true;
+		await sleep(150);
+	}
+	return false;
+}
+
+/** `VAR=… exec omp …`: omp becomes the pane's process, so a later restart can respawn the pane in place. */
+function execCommand(cmd: string): string {
+	return cmd.replace(/^((?:[A-Z_]+='[^']*' )*)/, "$1exec ");
 }
 
 let selfUpdateFailed: { hash: string; at: number } | null = null;
@@ -522,7 +538,7 @@ async function startSession(c: Command): Promise<Result> {
 	const thinking = typeof c.thinking === "string" && /^[a-z]+$/.test(c.thinking) ? ` --thinking ${c.thinking}` : "";
 	const prompt = typeof c.prompt === "string" && c.prompt ? ` -- ${q(c.prompt)}` : "";
 	const r = await run([TMUX, "new-session", "-d", "-s", tmux, "-c", cwd, "-x", "200", "-y", "50",
-		await sessionCommand(`${model}${thinking}${prompt}`)]);
+		execCommand(await sessionCommand(`${model}${thinking}${prompt}`))]);
 	if (r.code !== 0) return { ok: false, error: `tmux 실행 실패: ${r.stderr.trim()}` };
 	void wakeDisplay();
 	return { ok: true, data: { tmux, cwd, created } };

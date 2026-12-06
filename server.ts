@@ -585,6 +585,18 @@ async function findSessionFile(sessionId: string, argv: string[]): Promise<strin
 	return null;
 }
 
+/** Whether the pane's own process has exited (kept by remain-on-exit); a wrapping `sh -c` may take a moment. */
+async function paneEnded(paneId: string): Promise<boolean> {
+	for (let i = 0; i < 8; i++) {
+		const proc = Bun.spawn(["tmux", "display-message", "-p", "-t", paneId, "#{pane_dead}"], { stdout: "pipe", stderr: "ignore" });
+		const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+		if (code !== 0) throw new Error("tmux 창이 사라졌습니다");
+		if (out.trim() === "1") return true;
+		await Bun.sleep(150);
+	}
+	return false;
+}
+
 /** Stop the host's omp (SIGTERM, a clean session exit) and relaunch it in the same tmux pane on the current binary. */
 async function restartHost(host: Host, reason: string): Promise<void> {
 	if (restarting.has(host.instanceId)) throw new Error("이미 재시작하는 중입니다");
@@ -597,9 +609,8 @@ async function restartHost(host: Host, reason: string): Promise<void> {
 		const name = hostName(host);
 		logRestart(`${name}: ${reason} — 재시작합니다 (${host.runningVersion ?? "이전 버전"} → 새 버전)`);
 
-		const paneRoot = pane.panePid === host.pid;
 		// Keep the pane (and its tmux session) alive after omp exits so it can be respawned in place.
-		if (paneRoot) await tmux(["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "on"]);
+		await tmux(["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "on"]);
 		try {
 			process.kill(host.pid, "SIGTERM");
 			if (!(await waitForExit(host.pid))) throw new Error("omp가 20초 안에 종료되지 않았습니다");
@@ -607,15 +618,15 @@ async function restartHost(host: Host, reason: string): Promise<void> {
 			const sessionFile = await findSessionFile(host.sessionId, argv);
 			if (!sessionFile) logRestart(`${name}: 저장된 대화가 없어 새 세션으로 시작합니다`);
 			const cmd = restartCommand(argv, host, sessionFile);
-			if (paneRoot) {
-				await tmux(["respawn-pane", "-t", pane.paneId, "-c", cwd, cmd]);
-			} else {
-				// omp ran under a shell: type the command back into it.
+			// omp ran as the pane itself or under `sh -c` (the pane ends with it): start it in its place.
+			// Under an interactive shell the pane lives on: type the command back into it.
+			if (await paneEnded(pane.paneId)) await tmux(["respawn-pane", "-t", pane.paneId, "-c", cwd, `exec ${cmd}`]);
+			else {
 				await tmux(["send-keys", "-t", pane.paneId, "-l", `cd ${shellQuote(cwd)} && ${cmd}`]);
 				await tmux(["send-keys", "-t", pane.paneId, "Enter"]);
 			}
 		} finally {
-			if (paneRoot) await tmux(["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "off"]).catch(() => {});
+			await tmux(["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "off"]).catch(() => {});
 		}
 		logRestart(`${name}: 새 버전으로 다시 시작했습니다 (tmux ${pane.session})`);
 	} catch (err) {
@@ -2027,7 +2038,8 @@ async function createSession(req: Request): Promise<Response> {
 /** Launch `omp --config <overlay><extraArgs>` in a detached tmux session rooted at `cwd`. */
 async function startOmpInTmux(cwd: string, extraArgs: string, extra: Record<string, unknown> = {}): Promise<Response> {
 	const name = TMUX_PREFIX + Date.now().toString(36);
-	const cmd = `${shellQuote(OMP_BIN!)} --config ${shellQuote(OVERLAY_PATH)}${extraArgs}`;
+	// `exec`: omp is the pane's process (no `sh -c` left waiting), so a restart can respawn the pane in place.
+	const cmd = `exec ${shellQuote(OMP_BIN!)} --config ${shellQuote(OVERLAY_PATH)}${extraArgs}`;
 	const proc = Bun.spawn(["tmux", "new-session", "-d", "-s", name, "-c", cwd, "-x", "200", "-y", "50", cmd], {
 		stdout: "ignore",
 		stderr: "pipe",
