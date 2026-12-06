@@ -279,12 +279,17 @@ function rfbConnect(port: number): Promise<RfbConn> {
 }
 
 const leftPad = (b: Buffer, len: number) => (b.length >= len ? b : Buffer.concat([Buffer.alloc(len - b.length), b]));
-const rfbKey = (keysym: number, down: boolean) => {
-	const b = Buffer.alloc(8);
-	b[0] = 4;
-	b[1] = down ? 1 : 0;
-	b.writeUInt32BE(keysym, 4);
-	return b;
+/**
+ * Apple's EncryptedInputEvent (type 0x10): one AES-128-ECB block under the key the login produced,
+ * byte 0 0xff for a key, byte 1 down, bytes 2–5 the keysym. While the Mac's focus is in a password
+ * field (the lock screen) it drops plain RFB key events ("ignore key event") and takes only these.
+ */
+const encryptedKey = (cipher: crypto.Cipher, keysym: number, down: boolean) => {
+	const block = Buffer.alloc(16);
+	block[0] = 0xff;
+	block[1] = down ? 1 : 0;
+	block.writeUInt32BE(keysym, 2);
+	return Buffer.concat([Uint8Array.of(0x10, 0), cipher.update(block)]);
 };
 /** X11 keysym of a character: Latin-1 as is, the rest as Unicode keysyms. */
 const keysymOf = (ch: string) => {
@@ -331,7 +336,8 @@ async function unlockScreen(password: string): Promise<Result> {
 			bytes.copy(creds, offset, 0, 63);
 			creds[offset + Math.min(bytes.length, 63)] = 0;
 		}
-		const cipher = crypto.createCipheriv("aes-128-ecb", crypto.createHash("md5").update(secret).digest(), null);
+		const key = crypto.createHash("md5").update(secret).digest();
+		const cipher = crypto.createCipheriv("aes-128-ecb", key, null);
 		cipher.setAutoPadding(false);
 		c.write(Buffer.concat([cipher.update(creds), cipher.final(), pub]));
 		if ((await c.read(4)).readUInt32BE(0) !== 0) throw new Error("Mac 암호가 맞지 않거나, 화면 공유에서 이 계정의 접근을 허용하지 않았습니다");
@@ -339,23 +345,25 @@ async function unlockScreen(password: string): Promise<Result> {
 		const init = await c.read(24);
 		const nameLen = init.readUInt32BE(20);
 		if (nameLen) await c.read(nameLen);
+		const keys = crypto.createCipheriv("aes-128-ecb", key, null);
+		keys.setAutoPadding(false);
+		const press = (keysym: number) => {
+			c.write(encryptedKey(keys, keysym, true));
+			c.write(encryptedKey(keys, keysym, false));
+		};
 		// A pointer move and a Shift press wake the lock screen and bring up its password field.
 		const pointer = Buffer.alloc(6);
 		pointer[0] = 5;
 		pointer.writeUInt16BE(init.readUInt16BE(0) >> 1, 2);
 		pointer.writeUInt16BE(init.readUInt16BE(2) >> 1, 4);
 		c.write(pointer);
-		c.write(rfbKey(0xffe1, true));
-		c.write(rfbKey(0xffe1, false));
+		press(0xffe1);
 		await sleep(1500);
 		for (const ch of password) {
-			const ks = keysymOf(ch);
-			c.write(rfbKey(ks, true));
-			c.write(rfbKey(ks, false));
+			press(keysymOf(ch));
 			await sleep(40);
 		}
-		c.write(rfbKey(0xff0d, true));
-		c.write(rfbKey(0xff0d, false));
+		press(0xff0d);
 		await sleep(500);
 	} finally {
 		c.close();
@@ -1049,6 +1057,8 @@ async function main() {
 	for (;;) {
 		const sent = results.splice(0);
 		const sentTasks = taskUpdates.splice(0);
+		// Taken together with the reports: a task ending while the body is built must show up in one of them.
+		const stillRunning = [...runningTasks.keys()];
 		try {
 			if (Date.now() - versionAt > 3_600_000 && update.state !== "updating") {
 				ompVer = await ompVersion();
@@ -1073,7 +1083,7 @@ async function main() {
 					dirs: await suggestedDirs(hosts),
 					results: sent,
 					tasks: sentTasks,
-					runningTasks: [...runningTasks.keys()],
+					runningTasks: stillRunning,
 				}),
 				signal: AbortSignal.timeout(15_000),
 			});
