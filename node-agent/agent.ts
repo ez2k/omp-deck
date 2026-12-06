@@ -650,6 +650,8 @@ async function selfUpdate(hash: string | null): Promise<void> {
  * Who is using this computer's screen: a remote task (for the dashboard session that asked, held
  * until it ends) or a session here using omp's computer tool (claimed by the dashboard extension
  * before each use, released when its turn ends, and dropped after idling in case that never comes).
+ * Whoever finds it taken waits in line: a session keeps asking (and is dropped when it stops), a
+ * remote task waits here and starts by itself when its turn comes.
  */
 interface ScreenLease {
 	key: string;
@@ -657,28 +659,76 @@ interface ScreenLease {
 	kind: "task" | "session";
 	until: number | null;
 }
+interface ScreenWaiter {
+	key: string;
+	label: string;
+	kind: ScreenLease["kind"];
+	seen: number;
+	/** A waiting remote task: started when it reaches the screen, given up at `deadline`. */
+	task?: { id: string; start: () => void; deadline: number };
+}
 let screenLease: ScreenLease | null = null;
+const screenQueue: ScreenWaiter[] = [];
 const SCREEN_IDLE_MS = 3 * 60_000;
+/** A session asks again every ~2 s while it waits; one silent this long has given up. */
+const SCREEN_WAITER_STALE_MS = 15_000;
+const SCREEN_TASK_WAIT_MS = 30 * 60_000;
 
 function screenHolder(): ScreenLease | null {
 	if (screenLease?.until && screenLease.until < Date.now()) screenLease = null;
 	return screenLease;
 }
 
-/** Takes (or keeps) the screen; returns whoever else holds it instead. */
-function claimScreen(key: string, label: string, kind: ScreenLease["kind"]): ScreenLease | null {
+/** Drops waiters that went away, and remote tasks that waited too long (reported as failed). */
+function pruneScreenQueue(): void {
+	const now = Date.now();
+	for (let i = screenQueue.length - 1; i >= 0; i--) {
+		const w = screenQueue[i]!;
+		if (w.task ? now < w.task.deadline : now - w.seen < SCREEN_WAITER_STALE_MS) continue;
+		screenQueue.splice(i, 1);
+		if (!w.task) continue;
+		runningTasks.delete(w.task.id);
+		taskUpdates.push({ taskId: w.task.id, state: "failed", output: "", error: `화면을 ${SCREEN_TASK_WAIT_MS / 60_000}분 기다렸지만 다른 세션이 계속 쓰고 있어 시작하지 못했습니다`, image: null });
+		wake?.();
+	}
+}
+
+/** Hands a free screen to the first waiter if that is a remote task (a session takes it when it asks next). */
+function pumpScreen(): void {
+	pruneScreenQueue();
+	const head = screenQueue[0];
+	if (screenHolder() || !head?.task) return;
+	screenQueue.shift();
+	screenLease = { key: head.key, label: head.label, kind: "task", until: null };
+	head.task.start();
+}
+setInterval(pumpScreen, 1_000);
+
+/** Takes (or keeps) the screen, or joins the line: returns who has it and our place instead. */
+function claimScreen(key: string, label: string, kind: ScreenLease["kind"]): { holder: ScreenLease; position: number } | null {
+	pruneScreenQueue();
 	const h = screenHolder();
-	if (h && h.key !== key) return h;
-	screenLease = { key, label: label || h?.label || "다른 세션", kind, until: kind === "task" ? null : Date.now() + SCREEN_IDLE_MS };
-	return null;
+	const head = screenQueue[0];
+	if (h?.key === key || (!h && (!head || head.key === key))) {
+		screenLease = { key, label: label || h?.label || "다른 세션", kind, until: kind === "task" ? null : Date.now() + SCREEN_IDLE_MS };
+		if (head?.key === key) screenQueue.shift();
+		return null;
+	}
+	let w = screenQueue.find(w => w.key === key);
+	if (w) w.seen = Date.now();
+	else screenQueue.push((w = { key, label: label || "다른 세션", kind, seen: Date.now() }));
+	return { holder: h ?? { key: head!.key, label: head!.label, kind: head!.kind, until: null }, position: screenQueue.indexOf(w) + 1 };
 }
 
 function releaseScreen(key: string): void {
-	if (screenLease?.key === key) screenLease = null;
+	const i = screenQueue.findIndex(w => w.key === key && !w.task);
+	if (i >= 0) screenQueue.splice(i, 1);
+	if (screenLease?.key !== key) return;
+	screenLease = null;
+	pumpScreen();
 }
 
-const screenBusy = (h: ScreenLease) =>
-	`${h.kind === "task" ? "원격 작업" : "세션"} 「${h.label}」이(가) 이 컴퓨터의 화면을 쓰는 중이라 지금은 쓸 수 없습니다. 그 작업이 끝난 뒤 다시 시도하세요`;
+const screenUserName = (h: ScreenLease) => `${h.kind === "task" ? "원격 작업" : "세션"} 「${h.label}」`;
 
 // ---------- the dashboard's link into the sessions it starts ----------
 
@@ -701,8 +751,10 @@ const relay = Bun.serve({
 				releaseScreen(key);
 				return Response.json({ ok: true });
 			}
-			const other = claimScreen(key, typeof b.label === "string" ? b.label.slice(0, 120) : "", "session");
-			return other ? Response.json({ error: screenBusy(other) }, { status: 409 }) : Response.json({ ok: true });
+			const wait = claimScreen(key, typeof b.label === "string" ? b.label.slice(0, 120) : "", "session");
+			return wait
+				? Response.json({ error: `${screenUserName(wait.holder)}이(가) 화면을 쓰는 중입니다`, holder: screenUserName(wait.holder), position: wait.position }, { status: 409 })
+				: Response.json({ ok: true });
 		}
 		try {
 			const res = await fetch(`${SERVER}/node${url.pathname}${url.search}`, {
@@ -1084,13 +1136,31 @@ function startTask(c: Command): Result {
 	const prompt = typeof c.prompt === "string" ? c.prompt.trim() : "";
 	const key = String(c.key ?? "default").replace(/[^\w-]/g, "").slice(0, 80) || "default";
 	if (!/^[\w-]{8,64}$/.test(taskId) || !prompt) return { ok: false, error: "작업 내용이 없습니다" };
-	const holder = screenHolder();
-	if (holder?.key === `task:${key}`) return { ok: false, error: "이 세션이 맡긴 원격 작업이 아직 실행 중입니다. 끝난 뒤 다시 맡기세요" };
-	if (holder) return { ok: false, error: screenBusy(holder) };
-	claimScreen(`task:${key}`, typeof c.owner === "string" && c.owner ? c.owner.slice(0, 120) : "다른 세션", "task");
+	const tkey = `task:${key}`;
+	if (screenHolder()?.key === tkey || screenQueue.some(w => w.key === tkey)) {
+		return { ok: false, error: "이 세션이 맡긴 원격 작업이 아직 끝나지 않았습니다. 끝난 뒤 다시 맡기세요" };
+	}
 	runningTasks.set(taskId, null); // listed as running from the very next sync on
-	void runTask(taskId, prompt, key, c);
+	const start = () => void runTask(taskId, prompt, key, c);
+	const wait = claimScreen(tkey, typeof c.owner === "string" && c.owner ? c.owner.slice(0, 120) : "다른 세션", "task");
+	if (!wait) start();
+	else {
+		// Another session has the screen: this task waits its turn and starts by itself.
+		screenQueue.find(w => w.key === tkey)!.task = { id: taskId, start, deadline: Date.now() + SCREEN_TASK_WAIT_MS };
+		log(`작업 ${taskId}: ${screenUserName(wait.holder)}이(가) 화면을 쓰는 중이라 기다립니다 (${wait.position}번째)`);
+	}
 	return { ok: true };
+}
+
+/** Remote tasks waiting for the screen, and who has it: shown by the dashboard while they wait. */
+function waitingTasks(): Record<string, { holder: string; position: number }> {
+	const h = screenHolder();
+	const out: Record<string, { holder: string; position: number }> = {};
+	screenQueue.forEach((w, i) => {
+		const ahead = h ?? (i > 0 ? { ...screenQueue[0]!, until: null } : null);
+		if (w.task) out[w.task.id] = { holder: ahead ? screenUserName(ahead) : "다른 세션", position: i + 1 };
+	});
+	return out;
 }
 
 async function runTask(taskId: string, prompt: string, key: string, c: Command): Promise<void> {
@@ -1140,6 +1210,15 @@ async function runTask(taskId: string, prompt: string, key: string, c: Command):
 
 function cancelTask(taskId: string): Result {
 	if (!runningTasks.has(taskId)) return { ok: false, error: "실행 중인 작업이 아닙니다" };
+	const waiting = screenQueue.findIndex(w => w.task?.id === taskId);
+	if (waiting >= 0) {
+		// Not started yet: nothing runs that would report it.
+		screenQueue.splice(waiting, 1);
+		runningTasks.delete(taskId);
+		taskUpdates.push({ taskId, state: "cancelled", output: "", error: null, image: null });
+		wake?.();
+		return { ok: true };
+	}
 	const proc = runningTasks.get(taskId);
 	runningTasks.delete(taskId); // marks it cancelled for runTask
 	proc?.kill();
@@ -1202,13 +1281,14 @@ async function main() {
 					node: { id, name, platform: process.platform, arch: process.arch, hostname: os.hostname(),
 						agentVersion: AGENT_VERSION, agentHash: SELF_HASH, managed: MANAGED, ompVersion: ompVer,
 						permissions: await permissions(), locked, unlockedUntil: unlockHold?.until ?? null,
-						screenUser: screenLease && screenHolder() && { label: screenLease.label, kind: screenLease.kind },
+						screenUser: screenLease && screenHolder() && { label: screenLease.label, kind: screenLease.kind, waiting: screenQueue.length },
 						hostsError, update, runtime: process.execPath },
 					hosts,
 					dirs: await suggestedDirs(hosts),
 					results: sent,
 					tasks: sentTasks,
 					runningTasks: stillRunning,
+					waitingTasks: waitingTasks(),
 				}),
 				signal: AbortSignal.timeout(15_000),
 			});

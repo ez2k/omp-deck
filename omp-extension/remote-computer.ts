@@ -30,6 +30,8 @@ interface TaskState {
 	output: string;
 	error: string | null;
 	image: string | null;
+	/** Waiting for the screen another session is using; starts by itself when it is free. */
+	waitingFor?: { holder: string; position: number } | null;
 }
 
 async function call<T>(pathname: string, init: RequestInit = {}): Promise<T> {
@@ -81,6 +83,7 @@ export default function remoteComputer(pi: Pi): void {
 			"Calls from this session continue one remote conversation (it remembers earlier tasks) unless fresh is true.",
 			"Returns the remote agent's final answer and a screenshot of the screen when it finished.",
 			"Avoid consequential actions (sending messages, purchases, deleting data) unless the user asked for exactly that.",
+			"Only one session uses a computer's screen at a time: while another one does, the task waits its turn and then runs by itself.",
 		].join(" "),
 		parameters: z.object({
 			task: z.string().describe("What to do on the remote computer and what to report back. Self-contained."),
@@ -114,7 +117,10 @@ export default function remoteComputer(pi: Pi): void {
 				task = await call<TaskState>(`/internal/remote-task/${started.taskId}`).catch(() => task);
 				if (task && task.state !== "running") break;
 				const s = Math.round((Date.now() - t0) / 1000);
-				onUpdate?.({ content: [{ type: "text", text: `${started.computer}에서 작업 중… ${s}초` }] });
+				const w = task?.state === "running" ? task.waitingFor : null;
+				onUpdate?.({ content: [{ type: "text", text: w
+					? `${started.computer} 화면을 ${w.holder}이(가) 쓰는 중이라 기다리는 중 (${w.position}번째)… ${s}초`
+					: `${started.computer}에서 작업 중… ${s}초` }] });
 				await Bun.sleep(POLL_MS);
 			}
 			const content: Content[] = [];

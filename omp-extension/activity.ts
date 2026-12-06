@@ -22,6 +22,9 @@ const RETRY_MS = 3_000;
 const CONTROL_VERSION = 3; // 1: model/thinking, 2: + account choice, 3: + prompts from the dashboard bot
 /** This omp process (subagents included) as one screen user. */
 const SCREEN_KEY = crypto.randomUUID();
+/** How long a computer-tool call waits for another session to finish with the screen, and how often it asks. */
+const SCREEN_WAIT_MS = 30 * 60_000;
+const SCREEN_POLL_MS = 2_000;
 
 function readConfig(): { base: string; token: string } | null {
 	try {
@@ -80,6 +83,8 @@ interface AuthStorage {
 interface Ctx {
 	agent?: { kind: string };
 	cwd?: string;
+	ui?: { setWorkingMessage?(message?: string): void };
+	isIdle?(): boolean;
 	model?: ModelLike;
 	sessionManager?: { getSessionId(): string; getSessionName?(): string | undefined };
 	modelRegistry?: { find(provider: string, id: string): ModelLike | undefined; authStorage?: AuthStorage };
@@ -274,7 +279,8 @@ export default function sessionBridge(pi: Pi): void {
 		void call("/internal/model-unavailable", { method: "POST", body: JSON.stringify({ model: `${m.provider}/${m.model}`, account }) });
 	});
 	// One screen, one driver: on a remote computer the agent's relay leases the screen to one session
-	// (or remote task) at a time. Elsewhere `/internal/screen` does not exist and nothing is blocked.
+	// (or remote task) at a time, in order. Another one using it makes this call wait its turn (the
+	// session shows that it waits) and then go ahead. Elsewhere `/internal/screen` does not exist.
 	let screenClaimed = false;
 	const releaseScreen = () => {
 		if (!screenClaimed) return;
@@ -284,11 +290,30 @@ export default function sessionBridge(pi: Pi): void {
 	pi.on<{ toolName?: string }>("tool_call", async (event, ctx) => {
 		if (event.toolName !== "computer") return;
 		const label = ctx.sessionManager?.getSessionName?.() || path.basename(ctx.cwd ?? process.cwd());
-		const res = await call("/internal/screen", { method: "POST", body: JSON.stringify({ key: SCREEN_KEY, label }) });
-		if (res?.ok) screenClaimed = true;
-		if (res?.status !== 409) return;
-		const body = (await res.json().catch(() => null)) as { error?: string } | null;
-		return { block: true, reason: body?.error ?? "다른 세션이 이 컴퓨터의 화면을 쓰는 중입니다" };
+		const gen = generation;
+		const deadline = Date.now() + SCREEN_WAIT_MS;
+		let waited = false;
+		try {
+			for (;;) {
+				const res = await call("/internal/screen", { method: "POST", body: JSON.stringify({ key: SCREEN_KEY, label }) });
+				if (res?.ok) screenClaimed = true;
+				if (res?.status !== 409) return;
+				const body = (await res.json().catch(() => null)) as { error?: string; holder?: string; position?: number } | null;
+				// The turn was stopped (or the session ended) while waiting: leave the line.
+				if (gen !== generation || ctx.isIdle?.()) {
+					void call(`/internal/screen?key=${SCREEN_KEY}`, { method: "DELETE" });
+					return { block: true, reason: "화면을 기다리던 중에 중단되었습니다" };
+				}
+				if (Date.now() > deadline) {
+					return { block: true, reason: `${body?.error ?? "다른 세션이 이 컴퓨터의 화면을 쓰는 중입니다"}. ${SCREEN_WAIT_MS / 60_000}분을 기다려도 비지 않았습니다` };
+				}
+				ctx.ui?.setWorkingMessage?.(`화면 대기 중: ${body?.holder ?? "다른 세션"}이(가) 쓰는 중 (${body?.position ?? 1}번째)`);
+				waited = true;
+				await Bun.sleep(SCREEN_POLL_MS);
+			}
+		} finally {
+			if (waited) ctx.ui?.setWorkingMessage?.();
+		}
 	});
 	pi.on("agent_end", (_event, ctx) => {
 		if (ctx.agent?.kind !== "sub") releaseScreen();

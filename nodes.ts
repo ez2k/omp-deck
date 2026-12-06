@@ -56,7 +56,7 @@ interface NodeInfo {
 	/** The agent holds the screen unlocked (a Screen Sharing connection) until then; null otherwise. */
 	unlockedUntil: number | null;
 	/** Who is using the screen right now (one at a time): a remote task's session or a session there. */
-	screenUser: { label: string; kind: "task" | "session" } | null;
+	screenUser: { label: string; kind: "task" | "session"; waiting: number } | null;
 	hostsError: string | null;
 	update: { state: "idle" | "updating" | "failed"; targetVersion: string | null; error: string | null; at: number } | null;
 	/** The Bun binary running the agent: what macOS privacy settings must allow. */
@@ -185,7 +185,8 @@ async function sync(req: Request, targets: NodeTargets): Promise<Response> {
 		locked: typeof n.locked === "boolean" ? n.locked : null,
 		unlockedUntil: typeof n.unlockedUntil === "number" ? n.unlockedUntil : null,
 		screenUser: n.screenUser && typeof n.screenUser === "object" && typeof n.screenUser.label === "string"
-			? { label: str(n.screenUser.label, 120), kind: n.screenUser.kind === "task" ? "task" : "session" }
+			? { label: str(n.screenUser.label, 120), kind: n.screenUser.kind === "task" ? "task" : "session",
+				waiting: typeof n.screenUser.waiting === "number" ? n.screenUser.waiting : 0 }
 			: null,
 		hostsError: str(n.hostsError, 500) || null,
 		update: n.update && typeof n.update === "object" && ["idle", "updating", "failed"].includes(n.update.state)
@@ -357,6 +358,8 @@ interface RemoteTask {
 	image: string | null;
 	createdAt: number;
 	finishedAt: number | null;
+	/** Still waiting for the screen: who has it, and the task's place in line. */
+	waitingFor: { holder: string; position: number } | null;
 }
 
 const tasks = new Map<string, RemoteTask>();
@@ -374,6 +377,13 @@ function syncTasks(info: NodeInfo, body: Record<string, any>): void {
 		t.error = str(u.error, 2_000) || null;
 		t.image = typeof u.image === "string" && u.image.length < 4_000_000 ? u.image : null;
 		t.finishedAt = Date.now();
+	}
+	// Tasks still waiting for the screen, and who has it.
+	const waiting = body.waitingTasks && typeof body.waitingTasks === "object" ? (body.waitingTasks as Record<string, { holder?: unknown; position?: unknown }>) : {};
+	for (const t of tasks.values()) {
+		if (t.nodeId !== info.id) continue;
+		const w = t.state === "running" ? waiting[t.id] : undefined;
+		t.waitingFor = w ? { holder: str(w.holder, 160), position: typeof w.position === "number" ? w.position : 1 } : null;
 	}
 	// The agent lists what it still runs: a task it no longer knows was lost (e.g. the agent restarted).
 	const running = new Set(Array.isArray(body.runningTasks) ? body.runningTasks.map(String) : []);
@@ -438,7 +448,7 @@ export async function startRemoteTask(opts: {
 	// that acknowledges the command, and that report must find its task.
 	const task: RemoteTask = {
 		id, nodeId: node.info.id, nodeName: node.info.name, state: "running",
-		output: "", error: null, image: null, createdAt: Date.now(), finishedAt: null,
+		output: "", error: null, image: null, createdAt: Date.now(), finishedAt: null, waitingFor: null,
 	};
 	tasks.set(id, task);
 	const r = await nodeCommand(node.info.id, "task", {
