@@ -272,8 +272,6 @@ dialog#doc-dialog { height: 92dvh; }
 .doc-head [data-close], .doc-head #doc-download, .doc-head #doc-copy-path, .doc-head #doc-upload { order: 3; }
 .doc-upload-status { margin: 0 .75rem .5rem; padding: .45rem .6rem; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #doc-dialog.dropping .doc-layout { outline: 2px dashed var(--accent); outline-offset: -6px; }
-/* A password field the browser's password manager leaves alone (it is the Mac's, not this site's). */
-input.secret { -webkit-text-security: disc; text-security: disc; }
 .media-view { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
 .media-view video { width: 100%; max-height: 68dvh; border-radius: 8px; background: #000; }
 .media-view audio { width: min(100%, 560px); margin-top: 2rem; }
@@ -795,7 +793,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	<div class="dlg-body">
 		<p class="muted relay-intro">Mac의 화면 공유로 접속해 잠금 화면에 Mac 로그인 암호를 입력합니다. macOS는 화면 공유 연결이 끊기면 바로 다시 잠그므로, 정한 시간 동안 연결을 열어 둔 채로 잠금 해제를 유지합니다(그동안 화면도 꺼지지 않음). 암호는 이번 한 번만 Mac에 전달하고 어디에도 저장하지 않습니다.</p>
 		<form class="grid" id="unlock-form" autocomplete="off">
-			<label class="full"><span>Mac 로그인 암호</span><input type="text" class="secret" id="unlock-password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+			<label class="full"><span>Mac 로그인 암호</span><input type="password" id="unlock-password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
 			<label class="full"><span>잠금 해제 유지</span><select id="unlock-hold">
 				<option value="30">30분</option>
 				<option value="60" selected>1시간</option>
@@ -1642,6 +1640,12 @@ $("unlock-form").addEventListener("submit", async ev => {
 	ev.preventDefault();
 	const input = $("unlock-password");
 	const password = input.value;
+	// Typed with the Korean keyboard on: the Mac gets jamo instead of the letters meant.
+	if (/[\u1100-\u11ff\u3131-\u318e\uac00-\ud7a3]/.test(password)) {
+		$("unlock-error").textContent = "암호에 한글이 들어 있습니다. 한/영 키로 영문 입력으로 바꾼 뒤 다시 입력하세요";
+		input.select();
+		return;
+	}
 	if (!password) return;
 	$("unlock-submit").disabled = true;
 	$("unlock-error").textContent = "Mac에 입력하는 중…";

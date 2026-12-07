@@ -378,7 +378,9 @@ async function unlockScreen(password: string, holdMs: number): Promise<Result> {
 		const cipher = crypto.createCipheriv("aes-128-ecb", crypto.createHash("md5").update(secret).digest(), null);
 		cipher.setAutoPadding(false);
 		c.write(Buffer.concat([cipher.update(creds), cipher.final(), pub]));
-		if ((await c.read(4)).readUInt32BE(0) !== 0) throw new Error("Mac 암호가 맞지 않거나, 화면 공유에서 이 계정의 접근을 허용하지 않았습니다");
+		if ((await c.read(4)).readUInt32BE(0) !== 0) {
+			throw new Error(`Mac 계정 ${user}의 로그인 암호가 맞지 않습니다 (또는 화면 공유가 이 계정의 접근을 허용하지 않음). 영문 입력 상태와 대소문자를 확인하세요`);
+		}
 		c.write(Uint8Array.of(1)); // ClientInit: share the screen, do not take it over
 		const init = await c.read(24);
 		const width = init.readUInt16BE(0);
