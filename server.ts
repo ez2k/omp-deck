@@ -1717,6 +1717,44 @@ async function openNotification(id: string): Promise<Response> {
 	return redirect((await hostLink(host, host.access === "view" ? "view" : "control")).url);
 }
 
+// ---------- when each session last started or finished work, for ordering the dashboard ----------
+
+const LAST_ACTIVE_FILE = path.join(DATA_DIR, "last-active.json");
+/** sessionId -> when it last changed between working (or waiting for input) and idle. */
+let lastActive: Record<string, number> = {};
+try {
+	lastActive = JSON.parse(await fs.readFile(LAST_ACTIVE_FILE, "utf8"));
+} catch {}
+const wasActive = new Map<string, boolean>();
+let lastActiveSave: ReturnType<typeof setTimeout> | null = null;
+
+async function trackActivity(hosts: Host[], now: number): Promise<void> {
+	let changed = false;
+	for (const h of hosts) {
+		const active = h.busy === true || backgroundWork(h) > 0 || h.inputRequired;
+		const before = wasActive.get(h.sessionId);
+		wasActive.set(h.sessionId, active);
+		if (before === active) continue;
+		if (before !== undefined || lastActive[h.sessionId] === undefined) {
+			// First sighting of an idle session never tracked: its conversation file says when it last moved.
+			const seeding = before === undefined && !active;
+			const file = seeding && !h.node ? await findSessionFile(h.sessionId, []) : null;
+			const mtime = file ? (await fs.stat(file).catch(() => null))?.mtimeMs : undefined;
+			lastActive[h.sessionId] = mtime ? Math.round(mtime) : seeding ? h.startedAt : now;
+			changed = true;
+		}
+	}
+	const live = new Set(hosts.map(h => h.sessionId));
+	for (const id of wasActive.keys()) if (!live.has(id)) wasActive.delete(id);
+	if (!changed) return;
+	// Sessions gone for good (a remote computer may only be away for a while) drop out after a month.
+	for (const [id, at] of Object.entries(lastActive)) if (!live.has(id) && now - at > 30 * 86_400_000) delete lastActive[id];
+	lastActiveSave ??= setTimeout(() => {
+		lastActiveSave = null;
+		void fs.writeFile(LAST_ACTIVE_FILE, JSON.stringify(lastActive)).catch(() => {});
+	}, 2_000);
+}
+
 async function watchTurns(): Promise<void> {
 	let hosts: Host[];
 	try {
@@ -1724,6 +1762,7 @@ async function watchTurns(): Promise<void> {
 	} catch {
 		return;
 	}
+	await trackActivity(hosts, Date.now());
 	const now = Date.now();
 	const live = new Set(hosts.map(h => h.instanceId));
 	for (const id of turnState.keys()) if (!live.has(id)) turnState.delete(id);
@@ -2758,6 +2797,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 						accounts: bg?.accounts ?? {},
 						accountChoice: bg?.chosen ?? {},
 						restartable: canRestart(h),
+						lastActiveAt: lastActive[h.sessionId] ?? h.startedAt,
 					};
 					return r ? { ...withBg, planReview: { reviewId: r.reviewId, title: r.title, createdAt: r.createdAt } } : withBg;
 				}),

@@ -1189,6 +1189,12 @@ function renderStats() {
 	].filter(Boolean));
 }
 
+/** Waiting on the user first (a question, a plan to approve), then working, then the rest; newest activity first in each. */
+function sortHosts(hosts) {
+	const rank = h => (h.inputRequired || h.planReview ? 0 : h.busy === true || backgroundCount(h) > 0 ? 1 : 2);
+	return [...hosts].sort((a, b) => rank(a) - rank(b) || (b.lastActiveAt ?? b.startedAt) - (a.lastActiveAt ?? a.startedAt));
+}
+
 function render() {
 	const now = Date.now();
 	const tmuxNames = new Set(state.hosts.map(h => h.tmux).filter(Boolean));
@@ -1202,7 +1208,7 @@ function render() {
 		state.renderedSignature = signature;
 		const rows = [
 			...[...state.pending].map(([name, p]) => pendingRow(name, p)),
-			...state.hosts.map(hostRow),
+			...sortHosts(state.hosts).map(hostRow),
 		];
 		$("rows").replaceChildren(...rows);
 		$("empty").hidden = !state.loaded || rows.length > 0;
