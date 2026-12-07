@@ -316,7 +316,7 @@ const keysymOf = (ch: string) => {
  * that viewer disconnects, so it stays open (doing nothing) until `until`, a "lock again" from the
  * dashboard, or the agent exiting. The display is kept awake meanwhile so it does not lock on sleep.
  */
-let unlockHold: { conn: RfbConn; since: number; until: number; timer: ReturnType<typeof setTimeout>; caffeinate: Subprocess } | null = null;
+let unlockHold: { conn: RfbConn; until: number; timer: ReturnType<typeof setTimeout>; caffeinate: Subprocess; lockedSeen: boolean } | null = null;
 const UNLOCK_HOLD_MAX_MS = 12 * 3_600_000;
 
 function endUnlockHold(reason: string): void {
@@ -419,11 +419,14 @@ async function unlockScreen(password: string, holdMs: number): Promise<Result> {
 		for (const ch of password) await press(keysymOf(ch));
 		await sleep(600);
 		await press(0xff0d, 0);
-		for (let i = 0; i < 20 && !closed; i++) {
+		// The lock flag flickers while the lock screen animates away: count it unlocked once it stays so.
+		let unlockedReads = 0;
+		for (let i = 0; i < 30 && !closed; i++) {
 			await sleep(500);
-			if ((await screenLocked()) !== false) continue;
+			unlockedReads = (await screenLocked()) === false ? unlockedReads + 1 : 0;
+			if (unlockedReads < 3) continue;
 			const caffeinate = Bun.spawn(["caffeinate", "-d"], { stdout: "ignore", stderr: "ignore" });
-			unlockHold = { conn: c, since: Date.now(), until: 0, timer: setTimeout(() => {}, 0), caffeinate };
+			unlockHold = { conn: c, until: 0, timer: setTimeout(() => {}, 0), caffeinate, lockedSeen: false };
 			extendUnlockHold(ms);
 			keep = true;
 			log(`화면 공유로 화면 잠금을 풀었습니다 (${Math.round(ms / 60_000)}분 유지)`);
@@ -1272,10 +1275,13 @@ async function main() {
 				hostsError = err instanceof Error ? err.message : String(err);
 			}
 			keepAwake(true); // re-held if caffeinate ever exits
-			const lockCheckAt = Date.now();
 			const locked = await screenLocked();
-			// Locked at the Mac itself meanwhile: holding the viewer open no longer serves anything.
-			if (locked && unlockHold && unlockHold.since < lockCheckAt) endUnlockHold("Mac에서 잠금");
+			// Dropping the hold on a lock reading would itself lock the Mac (the viewer leaving), and the
+			// flag flickers around an unlock: the hold ends only by its time, "lock again" or a new unlock.
+			if (unlockHold && !!locked !== unlockHold.lockedSeen) {
+				unlockHold.lockedSeen = !!locked;
+				log(locked ? "잠금 해제를 유지하는 중에 화면이 잠겼습니다 (연결은 유지)" : "화면이 다시 풀린 상태입니다");
+			}
 			const res = await fetch(`${SERVER}/node/sync`, {
 				method: "POST",
 				headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
