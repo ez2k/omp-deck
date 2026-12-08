@@ -84,6 +84,7 @@ const DOC_MAX_BYTES = 512 * 1024;
 const DOC_EXT_RE = /\.(md|markdown|mdx)$/i;
 const DOC_WALK_MAX_DEPTH = 12;
 const DOC_WALK_MAX_DIRS = 4000;
+const DOC_LIST_TTL_MS = 15_000;
 /** Dependencies: never listed. */
 const DEP_DIRS: Record<string, true> = {
 	node_modules: true,
