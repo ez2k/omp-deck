@@ -82,21 +82,18 @@ const MODELS_TTL_MS = 10 * 60_000;
 const SESSIONS_DIR = path.join(os.homedir(), ".omp", "agent", "sessions");
 const DOC_MAX_BYTES = 512 * 1024;
 const DOC_EXT_RE = /\.(md|markdown|mdx)$/i;
-const DOC_WALK_MAX_DEPTH = 6;
-const DOC_WALK_MAX_DIRS = 3000;
-const DOC_LIST_TTL_MS = 15_000;
-/** Never descended when walking a project without git (dependencies and build output). */
-const DOC_SKIP_DIRS: Record<string, true> = {
+const DOC_WALK_MAX_DEPTH = 12;
+const DOC_WALK_MAX_DIRS = 4000;
+/** Dependencies: never listed. */
+const DEP_DIRS: Record<string, true> = {
 	node_modules: true,
-	dist: true,
-	build: true,
-	out: true,
-	target: true,
 	vendor: true,
-	coverage: true,
 	__pycache__: true,
 	_Index: true, // Wally (Roblox) vendored packages
+	intermediates: true, // Gradle's copies of the app's own resources
 };
+/** Build output: walked last, for viewable files only (screenshots, reports, videos), not the bulk. */
+const OUTPUT_DIRS: Record<string, true> = { dist: true, build: true, out: true, target: true, coverage: true };
 const SESSION_ID_RE = /^[0-9a-f-]{36}$/;
 const SESSION_FILE_RE = /_([0-9a-f-]{36})\.jsonl$/;
 const SESSION_HEAD_BYTES = 64 * 1024;
@@ -2318,38 +2315,68 @@ async function planDocsDir(host: Host): Promise<string | null> {
 	return dir ? path.join(dir, "local") : null;
 }
 
-/** File paths under `root`, relative to it: git-tracked/unignored files in a repo, else a bounded walk. */
+/**
+ * File paths under `root`, relative to it. In a repo: git-tracked and unignored files, plus the
+ * viewable ones (images, video, PDFs, markdown) git ignores, such as build/screenshots. Otherwise a
+ * bounded walk that skips dot folders and dependencies and lists only viewable files in build output.
+ */
 async function projectFilePaths(root: string): Promise<{ paths: string[]; truncated: boolean }> {
-	const proc = Bun.spawn(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
-		stdout: "pipe",
-		stderr: "ignore",
-	});
-	const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-	if (code === 0) {
-		const paths = [...new Set(out.split("\0").filter(p => p && !p.split("/").some(seg => DOC_SKIP_DIRS[seg])))];
+	const viewable = (rel: string) => fileKind(rel) !== "file";
+	const gitList = async (args: string[]) => {
+		const proc = Bun.spawn(["git", "-C", root, "ls-files", "-z", ...args], { stdout: "pipe", stderr: "ignore" });
+		const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+		return code === 0 ? out.split("\0").filter(Boolean) : null;
+	};
+	const listed = await gitList(["--cached", "--others", "--exclude-standard"]);
+	if (listed) {
+		const ignored = (await gitList(["--others", "--ignored", "--exclude-standard"])) ?? [];
+		const paths = [...new Set([
+			...listed.filter(p => !p.split("/").some(seg => DEP_DIRS[seg])),
+			...ignored.filter(p => viewable(p) && !p.split("/").some(seg => seg.startsWith(".") || DEP_DIRS[seg])),
+		])];
 		return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: paths.length > FILE_LIST_LIMIT };
 	}
 	const paths: string[] = [];
-	let queue: { dir: string; depth: number }[] = [{ dir: "", depth: 0 }];
-	let visited = 0;
-	while (queue.length && paths.length < FILE_LIST_LIMIT && visited < DOC_WALK_MAX_DIRS) {
+	const budget = { dirs: DOC_WALK_MAX_DIRS };
+	const output: string[] = [];
+	const cut = await walkFiles(root, [""], () => true, output, paths, budget);
+	const outputCut = await walkFiles(root, output, viewable, null, paths, budget);
+	return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: cut || outputCut || paths.length >= FILE_LIST_LIMIT };
+}
+
+/**
+ * Breadth-first from `starts`, skipping dot folders and dependencies, adding files `keep` accepts.
+ * Build-output folders go to `output` (to walk later) when given. Returns whether it stopped short.
+ */
+async function walkFiles(
+	root: string,
+	starts: string[],
+	keep: (rel: string) => boolean,
+	output: string[] | null,
+	paths: string[],
+	budget: { dirs: number },
+): Promise<boolean> {
+	let queue = starts.map(dir => ({ dir, depth: dir ? dir.split("/").length : 0 }));
+	while (queue.length) {
 		const next: typeof queue = [];
 		for (const { dir, depth } of queue) {
-			if (++visited > DOC_WALK_MAX_DIRS) break;
+			if (paths.length >= FILE_LIST_LIMIT || budget.dirs-- <= 0) return true;
 			const entries = await fs.readdir(path.join(root, dir), { withFileTypes: true }).catch(() => [] as Dirent[]);
 			for (const e of entries) {
-				if (e.name.startsWith(".")) continue;
+				if (e.name.startsWith(".") || DEP_DIRS[e.name]) continue;
 				const rel = dir ? `${dir}/${e.name}` : e.name;
 				if (e.isDirectory()) {
-					if (depth < DOC_WALK_MAX_DEPTH && !DOC_SKIP_DIRS[e.name]) next.push({ dir: rel, depth: depth + 1 });
-				} else if (e.isFile()) {
+					if (depth >= DOC_WALK_MAX_DEPTH) continue;
+					if (output && OUTPUT_DIRS[e.name]) output.push(rel);
+					else next.push({ dir: rel, depth: depth + 1 });
+				} else if (e.isFile() && keep(rel)) {
 					paths.push(rel);
 				}
 			}
 		}
 		queue = next;
 	}
-	return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: paths.length >= FILE_LIST_LIMIT || queue.length > 0 };
+	return false;
 }
 
 async function statFiles(root: string, rels: string[]): Promise<FileEntry[]> {

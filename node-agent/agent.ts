@@ -967,41 +967,70 @@ async function fetchUpload(h: Host, c: Command): Promise<Result> {
 // ---------- a session's files, for the dashboard's file viewer ----------
 
 const FILE_LIST_LIMIT = 3000;
-const WALK_MAX_DEPTH = 6;
-const WALK_MAX_DIRS = 3000;
-/** Never descended when walking a project without git (dependencies and build output). */
-const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "target", "vendor", "coverage", "__pycache__", "_Index"]);
+const WALK_MAX_DEPTH = 12;
+const WALK_MAX_DIRS = 4000;
+/** Dependencies (and Gradle's copies of the app's own resources): never listed. */
+const DEP_DIRS = new Set(["node_modules", "vendor", "__pycache__", "_Index", "intermediates"]);
+/** Build output: walked last, for viewable files only (screenshots, reports, videos), not the bulk. */
+const OUTPUT_DIRS = new Set(["dist", "build", "out", "target", "coverage"]);
+/** What the dashboard's viewer shows rather than offers as a download (same list as the dashboard's). */
+const VIEWABLE_RE = /\.(md|markdown|mdx|png|jpe?g|gif|webp|avif|bmp|ico|svg|mp4|m4v|webm|mov|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac|pdf)$/i;
 /** Text shown in the viewer; kept well below a reverse proxy's request size limit (the sync carries it). */
 const TEXT_MAX_BYTES = 256 * 1024;
 const BINARY_SNIFF_BYTES = 8192;
 /** One file chunk per request to the dashboard, below common proxy limits (nginx: 1 MB). */
 const UPLOAD_CHUNK_BYTES = 512 * 1024;
 
-/** Git-tracked and unignored files in a repository, else a bounded walk; paths relative to `root`. */
+/**
+ * File paths under `root`, relative to it. In a repo: git-tracked and unignored files, plus the
+ * viewable ones git ignores, such as build/screenshots. Otherwise a bounded walk that skips dot
+ * folders and dependencies and lists only viewable files in build output.
+ */
 async function projectPaths(root: string): Promise<{ paths: string[]; truncated: boolean }> {
-	const git = await run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]).catch(() => null);
-	if (git?.code === 0) {
-		const paths = [...new Set(git.stdout.split("\0").filter(p => p && !p.split("/").some(seg => SKIP_DIRS.has(seg))))];
+	const gitList = async (args: string[]) => {
+		const r = await run(["git", "-C", root, "ls-files", "-z", ...args]).catch(() => null);
+		return r?.code === 0 ? r.stdout.split("\0").filter(Boolean) : null;
+	};
+	const listed = await gitList(["--cached", "--others", "--exclude-standard"]);
+	if (listed) {
+		const ignored = (await gitList(["--others", "--ignored", "--exclude-standard"])) ?? [];
+		const paths = [...new Set([
+			...listed.filter(p => !p.split("/").some(seg => DEP_DIRS.has(seg))),
+			...ignored.filter(p => VIEWABLE_RE.test(p) && !p.split("/").some(seg => seg.startsWith(".") || DEP_DIRS.has(seg))),
+		])];
 		return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: paths.length > FILE_LIST_LIMIT };
 	}
 	const paths: string[] = [];
-	let queue: { dir: string; depth: number }[] = [{ dir: "", depth: 0 }];
-	let visited = 0;
-	while (queue.length && paths.length < FILE_LIST_LIMIT && visited < WALK_MAX_DIRS) {
+	const budget = { dirs: WALK_MAX_DIRS };
+	const output: string[] = [];
+	const cut = await walkFiles(root, [""], () => true, output, paths, budget);
+	const outputCut = await walkFiles(root, output, rel => VIEWABLE_RE.test(rel), null, paths, budget);
+	return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: cut || outputCut || paths.length >= FILE_LIST_LIMIT };
+}
+
+/**
+ * Breadth-first from `starts`, skipping dot folders and dependencies, adding files `keep` accepts.
+ * Build-output folders go to `output` (to walk later) when given. Returns whether it stopped short.
+ */
+async function walkFiles(root: string, starts: string[], keep: (rel: string) => boolean, output: string[] | null, paths: string[], budget: { dirs: number }) {
+	let queue = starts.map(dir => ({ dir, depth: dir ? dir.split("/").length : 0 }));
+	while (queue.length) {
 		const next: typeof queue = [];
 		for (const { dir, depth } of queue) {
-			if (++visited > WALK_MAX_DIRS) break;
+			if (paths.length >= FILE_LIST_LIMIT || budget.dirs-- <= 0) return true;
 			for (const e of await fs.readdir(path.join(root, dir), { withFileTypes: true }).catch(() => [])) {
-				if (e.name.startsWith(".")) continue;
+				if (e.name.startsWith(".") || DEP_DIRS.has(e.name)) continue;
 				const rel = dir ? `${dir}/${e.name}` : e.name;
 				if (e.isDirectory()) {
-					if (depth < WALK_MAX_DEPTH && !SKIP_DIRS.has(e.name)) next.push({ dir: rel, depth: depth + 1 });
-				} else if (e.isFile()) paths.push(rel);
+					if (depth >= WALK_MAX_DEPTH) continue;
+					if (output && OUTPUT_DIRS.has(e.name)) output.push(rel);
+					else next.push({ dir: rel, depth: depth + 1 });
+				} else if (e.isFile() && keep(rel)) paths.push(rel);
 			}
 		}
 		queue = next;
 	}
-	return { paths: paths.slice(0, FILE_LIST_LIMIT), truncated: paths.length >= FILE_LIST_LIMIT || queue.length > 0 };
+	return false;
 }
 
 /** The session's `local://` folder (`~/.omp/agent/sessions/<project>/<time>_<id>/local`), if it has one. */
