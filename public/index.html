@@ -2474,10 +2474,13 @@ function renderChangelog() {
 	const box = $("changelog");
 	const st = updateState.status;
 	const installed = st?.ompVersion ?? null;
+	// omp's CHANGELOG on GitHub gets a version's section before that version is published.
+	const published = st?.latestVersion ?? null;
+	const unreleased = v => published && compareVersions(v, published) > 0;
 	const running = (st?.sessions ?? []).map(s => s.runningVersion).filter(Boolean);
 	const oldestRunning = running.sort(compareVersions)[0] ?? null;
 	// Rebuild only when inputs change so open/closed sections survive the 2 s status poll.
-	const key = JSON.stringify([installed, oldestRunning, updateState.releases?.map(r => [r.version, r.translated]),
+	const key = JSON.stringify([installed, published, oldestRunning, updateState.releases?.map(r => [r.version, r.translated]),
 		updateState.translating, updateState.translationError, updateState.error]);
 	if (key === updateState.renderedKey) return;
 	updateState.renderedKey = key;
@@ -2491,7 +2494,7 @@ function renderChangelog() {
 	}
 	// Keep sections the user opened or closed; defaults apply to everything else.
 	const openNow = updateState.userOpen;
-	const anyNew = installed && updateState.releases.some(r => compareVersions(r.version, installed) > 0);
+	const anyNew = installed && updateState.releases.some(r => compareVersions(r.version, installed) > 0 && !unreleased(r.version));
 	const untranslated = updateState.releases.filter(r => !r.translated).length;
 	const note = updateState.translating > 0
 		? `한국어로 번역하는 중입니다… (남은 버전 ${updateState.translating}개, 끝나는 대로 바뀝니다)`
@@ -2501,15 +2504,17 @@ function renderChangelog() {
 	box.replaceChildren(
 		...(note ? [el("p", { class: "muted relay-intro" }, note)] : []),
 		...updateState.releases.map(r => {
-			const isNew = installed && compareVersions(r.version, installed) > 0;
+			const upcoming = unreleased(r.version);
+			const isNew = installed && compareVersions(r.version, installed) > 0 && !upcoming;
 			const isInstalled = installed && compareVersions(r.version, installed) === 0;
-			const notInSessions = !isNew && oldestRunning && compareVersions(r.version, oldestRunning) > 0;
+			const notInSessions = !isNew && !upcoming && oldestRunning && compareVersions(r.version, oldestRunning) > 0;
 			const open = openNow.get(r.version) ?? Boolean(isNew || notInSessions || (!anyNew && !oldestRunning && isInstalled));
 			return el("details", { class: "release", open, "data-version": r.version },
 				el("summary", {},
 					`v${r.version}`,
 					r.date && el("span", { class: "date" }, r.date),
 					isNew && el("span", { class: "badge new" }, "새 버전"),
+					upcoming && el("span", { class: "badge", title: `변경 내역에는 올라왔지만 아직 배포되지 않았습니다. 지금 받을 수 있는 최신 버전은 v${published}입니다` }, "배포 전"),
 					isInstalled && el("span", { class: "badge installed" }, "설치됨"),
 					notInSessions && el("span", { class: "badge maybe", title: "이전 버전으로 실행 중인 세션은 재시작해야 적용됩니다" }, "일부 세션 미적용"),
 					!r.translated && el("span", { class: "badge", title: "아직 번역되지 않아 영어 원문을 표시합니다" }, "원문"),
