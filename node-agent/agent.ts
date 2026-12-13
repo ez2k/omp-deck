@@ -460,6 +460,8 @@ interface Target {
 	ompVersion: string | null;
 	agentHash: string | null;
 	autoRestart: boolean;
+	/** Session ids whose own settings turned the update restart off. */
+	noAutoRestart?: string[];
 	extensions?: { files: string[]; hash: string };
 	/** The dashboard's auth-broker, reached through it (`path` under the dashboard URL). */
 	broker?: { path: string; token: string } | null;
@@ -534,13 +536,13 @@ const isStale = (h: Host) => replaced.at > 0 && typeof h.startedAt === "number" 
 const idleSince = new Map<string, number>();
 const restarting = new Set<string>();
 
-function restartStaleWhenIdle(hosts: Host[], autoRestart: boolean): void {
+function restartStaleWhenIdle(hosts: Host[], autoRestart: boolean, skip: ReadonlySet<string>): void {
 	const now = Date.now();
 	const live = new Set(hosts.map(h => h.instanceId));
 	for (const id of idleSince.keys()) if (!live.has(id)) idleSince.delete(id);
 	for (const h of hosts) {
 		// Only sessions this agent started (its tmux sessions, its overlay) are restarted.
-		if (!autoRestart || !h.stale || !h.tmux || restarting.has(h.instanceId)) continue;
+		if (!autoRestart || !h.stale || !h.tmux || restarting.has(h.instanceId) || skip.has(h.sessionId)) continue;
 		if (h.busy !== false || h.inputRequired) {
 			idleSince.delete(h.instanceId);
 			continue;
@@ -1342,7 +1344,7 @@ async function main() {
 				broker = target.broker ?? null;
 				followTarget(target);
 				void syncExtensions(target.extensions);
-				restartStaleWhenIdle(hosts, target.autoRestart);
+				restartStaleWhenIdle(hosts, target.autoRestart, new Set(target.noAutoRestart ?? []));
 				await selfUpdate(target.agentHash);
 			}
 			if (lastError) log("다시 연결되었습니다");

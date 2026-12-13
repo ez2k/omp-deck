@@ -19,7 +19,7 @@ const HEARTBEAT_MS = 15_000;
 const CONTROL_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
 /** Bumped when the dashboard gains a control this extension can carry out. */
-const CONTROL_VERSION = 3; // 1: model/thinking, 2: + account choice, 3: + prompts from the dashboard bot
+const CONTROL_VERSION = 4; // 1: model/thinking, 2: + account choice, 3: + prompts from the dashboard bot, 4: + settings, compact
 /** This omp process (subagents included) as one screen user. */
 const SCREEN_KEY = crypto.randomUUID();
 /** How long a computer-tool call waits for another session to finish with the screen, and how often it asks. */
@@ -85,6 +85,12 @@ interface Ctx {
 	cwd?: string;
 	ui?: { setWorkingMessage?(message?: string): void };
 	isIdle?(): boolean;
+	compact?(): Promise<void>;
+	/** Built-in modes (interactive sessions only). */
+	sessionModes?: {
+		getState(): { plan: { status: string } };
+		set(request: { mode: "plan"; action: "enter" | "exit" }): Promise<{ ok: boolean; code?: string; message?: string }>;
+	};
 	model?: ModelLike;
 	sessionManager?: { getSessionId(): string; getSessionName?(): string | undefined };
 	modelRegistry?: { find(provider: string, id: string): ModelLike | undefined; authStorage?: AuthStorage };
@@ -97,7 +103,35 @@ interface Pi {
 	getThinkingLevel(): string | undefined;
 	setThinkingLevel(level: string): void;
 	sendUserMessage(content: string, options?: { deliverAs?: "steer" | "followUp" }): Promise<void>;
+	getServiceTiers?(): Record<string, string | undefined>;
+	setServiceTier?(family: string, tier: string | undefined): void;
+	/** omp's own module, for its settings (runtime overrides last as long as this process). */
+	pi?: {
+		Settings?: { instance?: unknown };
+		/** Any exported setting handle: its class makes handles for the settings omp does not export. */
+		cfgExtensionTranscriptPresenters?: { constructor: new (definition: Record<string, unknown>) => SettingHandle };
+	};
 }
+
+interface SettingHandle {
+	get(settings: unknown): unknown;
+	override(settings: unknown, value: unknown): void;
+}
+
+/** omp's setting definitions the dashboard changes (a handle reads and writes by id). */
+const SETTING_DEFS = {
+	approval: { id: "tools.approvalMode", type: "enum", values: ["always-ask", "write", "yolo"], default: "yolo" },
+	compaction: { id: "compaction.enabled", type: "boolean", default: true },
+} as const;
+
+/** Per-session settings the dashboard sets (omp-web saves them and hands them back at every start). */
+interface SessionSettings {
+	fast?: boolean;
+	approval?: string;
+	compaction?: boolean;
+}
+/** Families that take a priority tier; "fast" turns it on for each, so a model switch keeps it. */
+const FAST_FAMILIES = ["anthropic", "openai"];
 
 interface Control {
 	id: string;
@@ -107,6 +141,11 @@ interface Control {
 	accounts?: Record<string, string>;
 	/** A message for the session, as if typed (queued after the current work when busy). */
 	prompt?: string;
+	settings?: SessionSettings;
+	/** Compact the context now. */
+	compact?: boolean;
+	/** Enter or leave plan mode. */
+	plan?: boolean;
 }
 
 /** The identity key `omp usage accounts` prints and the dashboard stores: `email:<address>|org:<id>`. */
@@ -159,6 +198,44 @@ export default function sessionBridge(pi: Pi): void {
 		return out;
 	};
 
+	/** The settings instance and a handle per setting; null when this omp has neither. */
+	let handles: { settings: unknown; approval: SettingHandle; compaction: SettingHandle } | null | undefined;
+	const settingHandles = () => {
+		if (handles !== undefined) return handles;
+		try {
+			const settings = pi.pi?.Settings?.instance;
+			const Setting = pi.pi?.cfgExtensionTranscriptPresenters?.constructor;
+			handles = settings && Setting
+				? { settings, approval: new Setting({ ...SETTING_DEFS.approval }), compaction: new Setting({ ...SETTING_DEFS.compaction }) }
+				: null;
+		} catch {
+			handles = null;
+		}
+		return handles;
+	};
+
+	/** What the session runs with now, as the dashboard shows it. */
+	const currentSettings = (ctx: Ctx) => {
+		const h = settingHandles();
+		if (!h || !pi.getServiceTiers) return null;
+		const modes = ctx.sessionModes?.getState();
+		return {
+			fast: Object.values(pi.getServiceTiers()).includes("priority"),
+			approval: String(h.approval.get(h.settings) ?? "yolo"),
+			compaction: h.compaction.get(h.settings) !== false,
+			plan: modes ? modes.plan.status === "active" : null,
+		};
+	};
+
+	const applySettings = (v: SessionSettings): string | null => {
+		const h = settingHandles();
+		if (!h || !pi.setServiceTier) return "이 omp 버전에서는 세션 설정을 바꿀 수 없습니다";
+		if (v.fast !== undefined) for (const family of FAST_FAMILIES) pi.setServiceTier(family, v.fast ? "priority" : undefined);
+		if (v.approval !== undefined) h.approval.override(h.settings, v.approval);
+		if (v.compaction !== undefined) h.compaction.override(h.settings, v.compaction);
+		return null;
+	};
+
 	const report = async (ctx: Ctx) => {
 		const sessionId = ctx.sessionManager?.getSessionId?.();
 		if (!sessionId) return;
@@ -176,6 +253,7 @@ export default function sessionBridge(pi: Pi): void {
 			thinking: pi.getThinkingLevel() ?? null,
 			accounts: activeAccounts(ctx),
 			chosen,
+			settings: currentSettings(ctx),
 			control: CONTROL_VERSION,
 		});
 		if (body === last && Date.now() - lastSentAt < HEARTBEAT_MS) return;
@@ -214,6 +292,22 @@ export default function sessionBridge(pi: Pi): void {
 				chosen = previous;
 				return { ok: false, error };
 			}
+		}
+		if (c.settings) {
+			const error = applySettings(c.settings);
+			if (error) return { ok: false, error };
+		}
+		if (c.plan !== undefined) {
+			if (!ctx.sessionModes) return { ok: false, error: "이 세션에서는 플랜 모드를 바꿀 수 없습니다" };
+			const r = await ctx.sessionModes.set({ mode: "plan", action: c.plan ? "enter" : "exit" });
+			if (!r.ok) {
+				return { ok: false, error: r.code === "busy" ? "작업 중에는 플랜 모드를 바꿀 수 없습니다. 쉬고 있을 때 다시 시도하세요" : r.message ?? "플랜 모드를 바꾸지 못했습니다" };
+			}
+		}
+		if (c.compact) {
+			if (!ctx.compact) return { ok: false, error: "이 omp 버전에서는 압축할 수 없습니다" };
+			// Compaction takes a while: answer now, the dashboard sees the session busy meanwhile.
+			void ctx.compact().catch(() => {});
 		}
 		if (c.prompt) await pi.sendUserMessage(c.prompt, { deliverAs: "followUp" });
 		return { ok: true };
@@ -260,6 +354,11 @@ export default function sessionBridge(pi: Pi): void {
 			if (gen !== generation) return;
 			chosen = body?.accounts ?? {};
 			pinChosen(ctx);
+			// Settings chosen on the dashboard, again after a restart (overrides end with the process).
+			const saved = await call(`/internal/session-settings?${q}`);
+			const settings = saved?.ok ? ((await saved.json().catch(() => null)) as { settings?: SessionSettings } | null)?.settings : null;
+			if (gen !== generation) return;
+			if (settings && Object.keys(settings).length) applySettings(settings);
 			void report(ctx);
 		})();
 		void controlLoop(ctx, gen);

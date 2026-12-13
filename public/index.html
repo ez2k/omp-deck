@@ -507,7 +507,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	.hosts { grid-template-columns: 1fr; gap: .75rem; }
 	.card { padding: .95rem .95rem .95rem 1.1rem; }
 	.actions .sq { width: 42px; }
-	dialog.modal, dialog#doc-dialog, dialog#resume-dialog, dialog#notify-dialog, dialog#nodes-dialog, dialog#model-dialog, dialog#bot-dialog {
+	dialog.modal, dialog#doc-dialog, dialog#resume-dialog, dialog#notify-dialog, dialog#nodes-dialog, dialog#model-dialog, dialog#settings-dialog, dialog#bot-dialog {
 		width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0;
 	}
 	.dlg-head { padding-top: max(.85rem, env(safe-area-inset-top)); }
@@ -563,6 +563,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></symbol>
 	<symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
 	<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+	<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
 	<symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></symbol>
 	<symbol id="i-dir" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
 	<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
@@ -677,6 +678,48 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<span class="msg" id="model-error"></span>
 		<button type="button" data-close>취소</button>
 		<button type="submit" class="primary" form="model-form">바꾸기</button>
+	</div>
+</dialog>
+
+<dialog id="settings-dialog" class="modal">
+	<div class="dlg-head">
+		<h2 id="settings-title">세션 설정</h2>
+		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
+	</div>
+	<div class="dlg-body">
+		<form class="grid" id="settings-form">
+			<label class="full"><span>플랜 모드</span><select id="set-plan">
+				<option value="false">끔</option>
+				<option value="true">켬 — 바로 고치지 않고 먼저 계획을 세워 승인받음</option>
+			</select><small class="muted" id="set-plan-note" hidden></small></label>
+			<label class="full"><span>빠른 모드</span><select id="set-fast">
+				<option value="false">끔</option>
+				<option value="true">켬 — Claude·Codex를 우선 처리로 더 빠르게 (사용량을 더 씀)</option>
+			</select><small class="muted">계정이나 모델이 우선 처리를 지원하지 않으면 보통 속도로 돌아갑니다.</small></label>
+			<label class="full"><span>도구 실행 승인</span><select id="set-approval">
+				<option value="yolo">모두 자동 실행</option>
+				<option value="write">파일 수정까지 자동, 명령 실행은 물어봄</option>
+				<option value="always-ask">읽기만 자동, 수정·실행은 물어봄</option>
+			</select><small class="muted">물어보는 동안 세션은 카드에 "입력 필요"로 표시되고, 접속해서 승인합니다.</small></label>
+			<label class="full"><span>자동 압축</span><select id="set-compaction">
+				<option value="true">켬 — 대화가 길어지면 요약해 이어 감</option>
+				<option value="false">끔</option>
+			</select></label>
+			<label class="full"><span>omp 업데이트 때 자동 재시작</span><select id="set-autorestart">
+				<option value="true">켬 — 쉬고 있을 때 새 버전으로 다시 시작</option>
+				<option value="false">끔 — 이 세션은 직접 다시 시작할 때까지 그대로</option>
+			</select></label>
+			<label class="full"><span>알림 (푸시·텔레그램)</span><select id="set-notify">
+				<option value="true">받기</option>
+				<option value="false">받지 않기</option>
+			</select></label>
+		</form>
+		<p class="muted relay-intro" id="settings-note" hidden></p>
+	</div>
+	<div class="dlg-foot">
+		<span class="msg" id="settings-error"></span>
+		<button type="button" id="settings-compact" title="지금까지의 대화를 요약해 컨텍스트를 줄입니다">지금 압축</button>
+		<button type="submit" class="primary" form="settings-form">저장</button>
 	</div>
 </dialog>
 
@@ -1124,6 +1167,10 @@ function hostRow(h) {
 			h.stale && el("span", { class: "pill warn", title: "omp가 업데이트되었습니다. 쉬고 있을 때 새 버전으로 다시 시작됩니다" },
 				`업데이트 대기${h.runningVersion ? ` (${h.runningVersion})` : ""}`),
 			h.planReview && el("span", { class: "pill warn" }, "플랜 승인 대기"),
+			h.settings?.plan && el("span", { class: "pill", title: "플랜 모드: 먼저 계획을 세워 승인받습니다" }, "플랜 모드"),
+			h.settings?.fast && el("span", { class: "pill", title: "빠른 모드 (우선 처리)" }, "빠른 모드"),
+			h.settings && h.settings.approval !== "yolo" && el("span", { class: "pill", title: "도구 실행 전에 승인을 묻습니다" }, "승인 필요"),
+			h.prefs?.notify === false && el("span", { class: "pill", title: "이 세션의 알림을 받지 않습니다" }, "알림 끔"),
 			el("span", { class: "spacer" }),
 			h.node && el("span", { class: "badge node", title: "원격 컴퓨터에서 실행 중" }, icon("laptop"), h.node.name),
 			el("span", { class: "badge " + h.access }, isView ? "보기 전용" : "제어"),
@@ -1151,6 +1198,7 @@ function hostRow(h) {
 			el("button", { class: "primary grow", disabled: isView, onclick: () => openHost(h, "control") }, icon("play"), "접속"),
 			el("button", { class: "grow", onclick: () => openHost(h, "view") }, icon("eye"), "보기"),
 			el("button", { class: "sq", title: "파일", "aria-label": "파일", onclick: () => openDocs(h) }, icon("folder")),
+			el("button", { class: "sq", title: "세션 설정", "aria-label": "세션 설정", onclick: () => openSettings(h) }, icon("sliders")),
 			el("button", { class: "sq", title: "링크 복사", "aria-label": "링크 복사", onclick: () => copyLink(h) }, icon("link")),
 			el("button", { class: "sq danger", title: "세션 종료", "aria-label": "세션 종료", onclick: () => stopHost(h) }, icon("power")),
 		),
@@ -2035,6 +2083,86 @@ $("model-form").addEventListener("submit", async ev => {
 	} catch (err) {
 		$("model-error").textContent = err.message;
 	} finally {
+		btn.disabled = false;
+	}
+});
+
+// ---------- per-session settings ----------
+
+const settingsDialog = $("settings-dialog");
+const settingsEdit = { host: null, initial: null };
+const SETTING_FIELDS = { plan: "set-plan", fast: "set-fast", approval: "set-approval", compaction: "set-compaction", autoRestart: "set-autorestart", notify: "set-notify" };
+
+/** What the session runs with (its own report), else what was saved for it, else omp's defaults. */
+function sessionSettings(h) {
+	const p = h.prefs ?? {};
+	return {
+		plan: h.settings?.plan ?? false,
+		fast: h.settings?.fast ?? p.fast ?? false,
+		approval: h.settings?.approval ?? p.approval ?? "yolo",
+		compaction: h.settings?.compaction ?? p.compaction ?? true,
+		autoRestart: p.autoRestart ?? true,
+		notify: p.notify ?? true,
+	};
+}
+
+function openSettings(h) {
+	settingsEdit.host = h;
+	settingsEdit.initial = sessionSettings(h);
+	for (const [key, id] of Object.entries(SETTING_FIELDS)) $(id).value = String(settingsEdit.initial[key]);
+	$("settings-title").textContent = `세션 설정 — ${hostName(h)}`;
+	$("settings-error").textContent = "";
+	const live = !!h.settings;
+	const note = $("settings-note");
+	note.hidden = live;
+	note.textContent = "이 세션은 설정 기능이 생기기 전에 시작되어 빠른 모드·승인·자동 압축은 저장만 되고, 세션을 다시 시작하면 적용됩니다.";
+	// Plan mode is the session's state, switched live only (interactive sessions on a current omp).
+	const planLive = h.settings?.plan != null;
+	$("set-plan").disabled = !planLive;
+	$("set-plan-note").hidden = planLive;
+	$("set-plan-note").textContent = "이 세션에서는 대시보드에서 바꿀 수 없습니다. 세션을 다시 시작하면 바꿀 수 있습니다.";
+	$("settings-compact").disabled = !live || h.busy !== false;
+	$("settings-compact").title = !live ? "세션을 다시 시작하면 쓸 수 있습니다" : h.busy !== false ? "작업 중에는 압축할 수 없습니다" : "지금까지의 대화를 요약해 컨텍스트를 줄입니다";
+	showModalNoKeyboard(settingsDialog);
+}
+
+$("settings-form").addEventListener("submit", async ev => {
+	ev.preventDefault();
+	const h = settingsEdit.host;
+	const body = {};
+	for (const [key, id] of Object.entries(SETTING_FIELDS)) {
+		const v = $(id).value;
+		const value = key === "approval" ? v : v === "true";
+		if (value !== settingsEdit.initial[key] && !$(id).disabled) body[key] = value;
+	}
+	if (!Object.keys(body).length) return settingsDialog.close();
+	const btn = document.querySelector('button[form="settings-form"]');
+	btn.disabled = true;
+	$("settings-error").textContent = "";
+	try {
+		const res = await api(hostUrl(h, "settings"), { body });
+		settingsDialog.close();
+		toast(`${hostName(h)}: 설정을 저장했습니다${res.pending ? " (세션을 다시 시작하면 적용됩니다)" : ""}`);
+		refresh();
+	} catch (err) {
+		$("settings-error").textContent = err.message;
+	} finally {
+		btn.disabled = false;
+	}
+});
+
+$("settings-compact").addEventListener("click", async ev => {
+	const h = settingsEdit.host;
+	const btn = ev.currentTarget;
+	btn.disabled = true;
+	$("settings-error").textContent = "";
+	try {
+		await api(hostUrl(h, "settings"), { body: { compact: true } });
+		settingsDialog.close();
+		toast(`${hostName(h)}: 대화를 압축하는 중입니다`);
+		refresh();
+	} catch (err) {
+		$("settings-error").textContent = err.message;
 		btn.disabled = false;
 	}
 });

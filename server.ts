@@ -477,6 +477,7 @@ async function remoteHostAction(host: Host & { node: { id: string } }, action: s
 	if (action === "model") return await changeModel(host.instanceId, req);
 	if (action === "plan-review") return req.method === "GET" ? await planReviewForHost(host.instanceId) : await answerPlanReview(host.instanceId, req);
 	if (action === "upload") return await uploadToHost(host.instanceId, req, url);
+	if (action === "settings") return await changeSettings(host.instanceId, req);
 	return json({ error: "원격 컴퓨터의 세션에서는 지원하지 않는 기능입니다" }, 400);
 }
 
@@ -650,6 +651,8 @@ interface SessionActivity {
 	accounts: Record<string, string>;
 	/** provider -> account chosen for the session (pinned); absent = omp chooses. */
 	chosen: Record<string, string>;
+	/** Settings the session runs with (control >= 4); `plan` is null where omp cannot switch modes. */
+	settings: (Required<LiveSettings> & { plan: boolean | null }) | null;
 }
 
 /** `{ string: string }` from untrusted JSON (other values dropped). */
@@ -692,6 +695,12 @@ interface SessionControl {
 	accounts?: Record<string, string>;
 	/** A message for the session, as if typed (control >= 3). */
 	prompt?: string;
+	/** Fast mode, tool approval, auto-compaction (control >= 4). */
+	settings?: LiveSettings;
+	/** Compact the context now (control >= 4). */
+	compact?: boolean;
+	/** Enter or leave plan mode (control >= 4, interactive sessions). */
+	plan?: boolean;
 }
 
 const CONTROL_POLL_MS = 25_000;
@@ -801,6 +810,103 @@ async function changeModel(instanceId: string, req: Request): Promise<Response> 
 		return json({ error: `다시 시작하지 못했습니다: ${err instanceof Error ? err.message : String(err)}` }, 502);
 	}
 	return json({ ok: true, restarted: true });
+}
+
+// ---------- per-session settings from the dashboard ----------
+
+const APPROVAL_MODES = new Set(["yolo", "write", "always-ask"]);
+/** What the session's extension applies in omp (control >= 4) and re-applies whenever it starts. */
+interface LiveSettings {
+	/** Priority service tier (Anthropic fast / OpenAI priority): quicker, costs more. */
+	fast?: boolean;
+	/** omp's `tools.approvalMode`. */
+	approval?: string;
+	/** omp's `compaction.enabled`. */
+	compaction?: boolean;
+}
+/** Live settings plus the dashboard's own per-session choices. */
+interface SessionPrefs extends LiveSettings {
+	/** Restart onto a new omp when idle (the global switch must be on too). */
+	autoRestart?: boolean;
+	/** Push and Telegram notifications for this session. */
+	notify?: boolean;
+}
+const SESSION_PREFS_FILE = path.join(DATA_DIR, "session-settings.json");
+const SESSION_PREFS_LIMIT = 500;
+let sessionPrefs: Record<string, SessionPrefs> = {};
+try {
+	sessionPrefs = JSON.parse(await fs.readFile(SESSION_PREFS_FILE, "utf8"));
+} catch {}
+const prefsOf = (sessionId: string): SessionPrefs => sessionPrefs[sessionId] ?? {};
+
+function liveSettings(p: SessionPrefs): LiveSettings {
+	const out: LiveSettings = {};
+	if (p.fast !== undefined) out.fast = p.fast;
+	if (p.approval !== undefined) out.approval = p.approval;
+	if (p.compaction !== undefined) out.compaction = p.compaction;
+	return out;
+}
+
+/** The settings a session reported running with, from untrusted JSON. */
+function reportedSettings(v: unknown): SessionActivity["settings"] {
+	if (!v || typeof v !== "object") return null;
+	const s = v as Record<string, unknown>;
+	if (typeof s.fast !== "boolean" || typeof s.approval !== "string" || typeof s.compaction !== "boolean") return null;
+	return { fast: s.fast, approval: s.approval, compaction: s.compaction, plan: typeof s.plan === "boolean" ? s.plan : null };
+}
+
+/**
+ * `{ fast?, approval?, compaction?, autoRestart?, notify?, plan?, compact? }`: saved for the session
+ * (and re-applied when it restarts); the first three go to the running session at once when its
+ * extension can take them. `plan` enters or leaves plan mode and `compact` compacts the context now:
+ * actions on the running session, not saved.
+ */
+async function changeSettings(instanceId: string, req: Request): Promise<Response> {
+	const host = await findHost(instanceId);
+	if (!host) return json({ error: "호스트를 찾을 수 없습니다" }, 404);
+	const b = await readJsonBody(req);
+	const change: SessionPrefs = {};
+	for (const key of ["fast", "compaction", "autoRestart", "notify"] as const) {
+		if (b[key] === undefined) continue;
+		if (typeof b[key] !== "boolean") return json({ error: `${key} 값이 올바르지 않습니다` }, 400);
+		change[key] = b[key];
+	}
+	if (b.approval !== undefined) {
+		if (typeof b.approval !== "string" || !APPROVAL_MODES.has(b.approval)) return json({ error: "승인 방식이 올바르지 않습니다" }, 400);
+		change.approval = b.approval;
+	}
+	const compactNow = b.compact === true;
+	if (b.plan !== undefined && typeof b.plan !== "boolean") return json({ error: "plan 값이 올바르지 않습니다" }, 400);
+	const plan = b.plan as boolean | undefined;
+	if (!Object.keys(change).length && !compactNow && plan === undefined) return json({ error: "바꿀 항목을 고르세요" }, 400);
+	const activity = activityOf(host);
+	const control = activity?.control ?? 0;
+	if (plan !== undefined && (control < 4 || activity?.settings?.plan == null)) {
+		return json({ error: "이 세션에서는 대시보드에서 플랜 모드를 바꿀 수 없습니다 (세션을 다시 시작하면 될 수 있습니다)" }, 409);
+	}
+	if (compactNow) {
+		if (control < 4) return json({ error: "이 세션은 지금 압축 기능이 생기기 전에 시작되었습니다. 세션을 다시 시작하면 쓸 수 있습니다" }, 409);
+		if (host.busy !== false || host.inputRequired) return json({ error: "작업 중에는 압축할 수 없습니다. 쉬고 있을 때 다시 시도하세요" }, 409);
+	}
+	const live = liveSettings(change);
+	const applyNow = Object.keys(live).length > 0 && control >= 4;
+	if (applyNow || compactNow || plan !== undefined) {
+		const r = await sendControl(host.sessionId, {
+			...(applyNow ? { settings: live } : {}),
+			...(compactNow ? { compact: true } : {}),
+			...(plan !== undefined ? { plan } : {}),
+		});
+		if (!r.ok) return json({ error: r.error ?? "바꾸지 못했습니다" }, 502);
+	}
+	if (Object.keys(change).length) {
+		sessionPrefs[host.sessionId] = { ...prefsOf(host.sessionId), ...change };
+		const ids = Object.keys(sessionPrefs);
+		for (const id of ids.slice(0, Math.max(0, ids.length - SESSION_PREFS_LIMIT))) delete sessionPrefs[id];
+		await fs.mkdir(DATA_DIR, { recursive: true });
+		await fs.writeFile(SESSION_PREFS_FILE, JSON.stringify(sessionPrefs, null, 2));
+	}
+	// An older extension takes the saved settings as the session next starts.
+	return json({ ok: true, pending: Object.keys(live).length > 0 && !applyNow });
 }
 
 // ---------- accounts: which logged-in account a session / project uses ----------
@@ -973,7 +1079,7 @@ async function applyUpdatesWhenIdle(): Promise<void> {
 	const live = new Set(hosts.map(h => h.instanceId));
 	for (const id of idleSince.keys()) if (!live.has(id)) idleSince.delete(id);
 	for (const h of hosts) {
-		if (!h.stale || !h.restartable || restarting.has(h.instanceId)) continue;
+		if (!h.stale || !h.restartable || restarting.has(h.instanceId) || prefsOf(h.sessionId).autoRestart === false) continue;
 		if (!isIdle(h)) {
 			idleSince.delete(h.instanceId);
 			continue;
@@ -1338,7 +1444,7 @@ async function botTool(action: string, b: Record<string, any>): Promise<Response
 }
 
 /** Extension calls a node may relay (see nodes.ts): session state, controls and plan reviews, nothing else. */
-const NODE_INTERNAL_RE = /^\/internal\/(session-activity|session-accounts|model-unavailable|session-control\/|plan-review)/;
+const NODE_INTERNAL_RE = /^\/internal\/(session-activity|session-accounts|session-settings|model-unavailable|session-control\/|plan-review)/;
 
 async function handleInternal(req: Request, server: Server, pathname: string, fromNode = false): Promise<Response> {
 	if (fromNode ? !NODE_INTERNAL_RE.test(pathname) : !internalAuthorized(server, req)) return json({ error: "forbidden" }, 403);
@@ -1349,6 +1455,9 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 		} catch (err) {
 			return errorResponse(err);
 		}
+	}
+	if (pathname === "/internal/session-settings" && req.method === "GET") {
+		return json({ settings: liveSettings(prefsOf(new URL(req.url).searchParams.get("sessionId") ?? "")) });
 	}
 	if (pathname === "/internal/session-accounts" && req.method === "GET") {
 		const u = new URL(req.url);
@@ -1392,6 +1501,7 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 			accounts: stringRecord(b.accounts),
 			chosen: stringRecord(b.chosen),
 			control: typeof b.control === "number" ? b.control : 0,
+			settings: reportedSettings(b.settings),
 		});
 		return json({ ok: true });
 	}
@@ -1685,6 +1795,7 @@ async function saveNotifications(): Promise<void> {
 
 /** Records the event and pushes it; the push opens `/n/<id>`, which leads to the session or plan. */
 function notify(kind: NotificationKind, sessionId: string, host: Host | undefined, title: string, body: string): void {
+	if (prefsOf(sessionId).notify === false) return; // turned off in the session's settings
 	const entry: NotificationEntry = {
 		id: crypto.randomBytes(8).toString("hex"),
 		ts: Date.now(),
@@ -2748,6 +2859,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 	const nodeResponse = await handleNodeEndpoint(req, pathname, publicBaseUrl(url), {
 		ompVersion: cachedOmpVersion,
 		autoRestart: () => applySettings.autoRestart,
+		noAutoRestart: () => Object.entries(sessionPrefs).filter(([, p]) => p.autoRestart === false).map(([id]) => id),
 		internal: (nodeReq, internalPath) => handleInternal(nodeReq, server, internalPath, true),
 		broker: proxyBroker,
 		brokerToken,
@@ -2824,6 +2936,8 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 						accountControl: (bg?.control ?? 0) >= 2,
 						accounts: bg?.accounts ?? {},
 						accountChoice: bg?.chosen ?? {},
+						settings: bg?.settings ?? null,
+						prefs: prefsOf(h.sessionId),
 						restartable: canRestart(h),
 						lastActiveAt: lastActive[h.sessionId] ?? h.startedAt,
 					};
@@ -2970,7 +3084,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 				return json({ models: [] });
 			}
 		}
-		const m = pathname.match(/^\/api\/hosts\/([^/]+)\/(link|stop|files|file|raw|restart|rename|plan-review|model|upload)$/);
+		const m = pathname.match(/^\/api\/hosts\/([^/]+)\/(link|stop|files|file|raw|restart|rename|plan-review|model|upload|settings)$/);
 		const readOnly =
 			m?.[2] === "files" || m?.[2] === "file" || m?.[2] === "raw" || (m?.[2] === "plan-review" && method === "GET");
 		if (m && method === (readOnly ? "GET" : "POST")) {
@@ -2994,6 +3108,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			if (m[2] === "rename") return await renameHost(instanceId, req);
 			if (m[2] === "model") return await changeModel(instanceId, req);
 			if (m[2] === "upload") return await uploadToHost(instanceId, req, url);
+			if (m[2] === "settings") return await changeSettings(instanceId, req);
 			if (m[2] === "plan-review") return method === "GET" ? await planReviewForHost(instanceId) : await answerPlanReview(instanceId, req);
 			return m[2] === "link" ? await createLink(instanceId, req) : await stopHost(instanceId);
 		}

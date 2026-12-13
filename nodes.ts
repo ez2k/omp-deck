@@ -69,6 +69,8 @@ export interface NodeTargets {
 	ompVersion: () => Promise<string | null>;
 	/** Restart sessions on the old omp once idle (the dashboard's own setting). */
 	autoRestart: () => boolean;
+	/** Sessions whose own settings turned the update restart off. */
+	noAutoRestart: () => string[];
 	/** Handles an extension's `/internal/*` call made on a node (pathname already rewritten). */
 	internal: (req: Request, pathname: string) => Promise<Response>;
 	/** Forwards a request to this server's auth-broker. */
@@ -220,6 +222,7 @@ async function sync(req: Request, targets: NodeTargets): Promise<Response> {
 			ompVersion: await targets.ompVersion(),
 			agentHash: await agentHash(),
 			autoRestart: targets.autoRestart(),
+			noAutoRestart: targets.noAutoRestart(),
 			extensions: { files: NODE_EXTENSIONS, hash: await extensionsHash() },
 			broker: broker ? { path: `/node/broker/${brokerPathKey(await nodeToken())}`, token: broker } : null,
 		},
