@@ -13,6 +13,7 @@
  */
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 
 const ROOM_PATH_RE = /^\/r\/([A-Za-z0-9_-]{10,64})$/;
@@ -24,6 +25,9 @@ interface SocketData {
 	role: "host" | "guest";
 	/** Assigned on open for guests; the host stays 0. */
 	peerId: number;
+	/** Guests: bytes still to send, and when that last went down (a guest that stops reading is dropped). */
+	lastBuffered?: number;
+	progressAt?: number;
 }
 
 type RelaySocket = ServerWebSocket<SocketData>;
@@ -32,9 +36,141 @@ interface Room {
 	host: RelaySocket;
 	guests: Map<number, RelaySocket>;
 	nextPeerId: number;
+	/** The host's frames are not being read (a guest is behind); since when, and when it was last ponged. */
+	pausedAt: number | null;
+	pongAt: number;
 }
 
 const rooms = new Map<string, Room>();
+
+// ---------- backpressure: a guest that falls behind slows its host down instead of piling up here ----------
+//
+// The host sends every streaming update in full (each carries the whole message so far) and only
+// drops superseded ones when its own socket backs up. Over loopback that never happens, so for a
+// guest on a slow link the relay used to buffer hundreds of MB, the guest fell minutes behind (a
+// join timed out waiting for its welcome behind that backlog) and was finally cut off. Hosts on this
+// computer connect through HOST_PORT instead, where the relay can stop reading from them: their own
+// queue then backs up, keeps only the newest update and sheds a peer that cannot keep up.
+
+/** Loopback port the dashboard's sessions use as their relay (collab-overlay*.yml). */
+export const HOST_PORT = 7472;
+/** A guest with more than this waiting pauses its host; reading resumes once every guest is below LOW. */
+const GUEST_HIGH_BYTES = 2 * 1024 * 1024;
+const GUEST_LOW_BYTES = 512 * 1024;
+/** A guest whose backlog has not gone down for this long has stopped reading: it is dropped and rejoins. */
+const GUEST_STALL_MS = 45_000;
+/** omp hosts reconnect after hearing nothing for 40 s; a paused host is ponged meanwhile. */
+const PAUSED_PONG_MS = 10_000;
+const PRESSURE_CHECK_MS = 500;
+
+/** Room id -> the host's connection through HOST_PORT, which can stop reading it. */
+const hostLinks = new Map<string, { pause(): void; resume(): void }>();
+let pressureTimer: ReturnType<typeof setInterval> | null = null;
+
+function guestBehind(guest: RelaySocket, limit: number): boolean {
+	return guest.getBufferedAmount() > limit;
+}
+
+function pauseHost(room: Room): void {
+	if (room.pausedAt !== null) return;
+	const link = hostLinks.get(room.host.data.roomId);
+	if (!link) return; // a host connected elsewhere (another computer): nothing to slow down
+	link.pause();
+	room.pausedAt = room.pongAt = Date.now();
+	pressureTimer ??= setInterval(checkPressure, PRESSURE_CHECK_MS);
+}
+
+function resumeHost(room: Room): void {
+	if (room.pausedAt === null) return;
+	room.pausedAt = null;
+	hostLinks.get(room.host.data.roomId)?.resume();
+}
+
+/** Resumes rooms whose guests caught up, keeps paused hosts from timing out, drops guests that stopped reading. */
+function checkPressure(): void {
+	const now = Date.now();
+	let anyPaused = false;
+	for (const room of rooms.values()) {
+		if (room.pausedAt === null) continue;
+		for (const guest of room.guests.values()) {
+			const buffered = guest.getBufferedAmount();
+			if (buffered < (guest.data.lastBuffered ?? Infinity)) guest.data.progressAt = now;
+			guest.data.lastBuffered = buffered;
+			if (buffered > GUEST_HIGH_BYTES && now - (guest.data.progressAt ?? now) > GUEST_STALL_MS) {
+				console.warn(`[relay] guest stopped reading, dropping: room=${guest.data.roomId} peer=${guest.data.peerId} buffered=${buffered}`);
+				guest.close(4008, "guest fell too far behind");
+			}
+		}
+		if (![...room.guests.values()].some(g => guestBehind(g, GUEST_LOW_BYTES))) {
+			resumeHost(room);
+			continue;
+		}
+		anyPaused = true;
+		if (now - room.pongAt >= PAUSED_PONG_MS) {
+			room.host.pong();
+			room.pongAt = now;
+		}
+	}
+	if (!anyPaused && pressureTimer) {
+		clearInterval(pressureTimer);
+		pressureTimer = null;
+	}
+}
+
+/**
+ * HOST_PORT: a byte-for-byte loopback proxy to the relay, so the relay can stop reading a host's
+ * socket (Bun's WebSocket server cannot pause one). The room comes from the upgrade request line.
+ */
+export function startHostPort(relayPort: number): void {
+	const server = net.createServer(client => {
+		const upstream = net.connect(relayPort, "127.0.0.1");
+		let head = "";
+		let roomId: string | null = null;
+		let pausedByRelay = false;
+		let upstreamFull = false;
+		const sync = () => (pausedByRelay || upstreamFull ? client.pause() : client.resume());
+		const link = {
+			pause: () => {
+				pausedByRelay = true;
+				sync();
+			},
+			resume: () => {
+				pausedByRelay = false;
+				sync();
+			},
+		};
+		client.on("data", chunk => {
+			if (roomId === null && head.length < 4096) {
+				head += chunk.toString("latin1");
+				const line = /^GET \/r\/([A-Za-z0-9_-]{10,64})\?[^ ]*role=host[^ ]* HTTP/.exec(head);
+				if (line) {
+					roomId = line[1]!;
+					hostLinks.set(roomId, link);
+				}
+			}
+			if (!upstream.write(chunk)) {
+				upstreamFull = true;
+				sync();
+			}
+		});
+		upstream.on("drain", () => {
+			upstreamFull = false;
+			sync();
+		});
+		upstream.pipe(client);
+		const end = () => {
+			if (roomId !== null && hostLinks.get(roomId) === link) hostLinks.delete(roomId);
+			client.destroy();
+			upstream.destroy();
+		};
+		client.on("close", end);
+		upstream.on("close", end);
+		client.on("error", () => {});
+		upstream.on("error", () => {});
+	});
+	server.on("error", err => console.error(`세션용 릴레이 포트 ${HOST_PORT}를 열 수 없습니다: ${err.message}`));
+	server.listen(HOST_PORT, "127.0.0.1");
+}
 
 /** Bun's `send` returns 0 when it drops a frame; a dropped snapshot chunk stalls the guest's join. */
 function forward(ws: RelaySocket, message: Buffer): void {
@@ -57,7 +193,7 @@ export const relayWebsocket: WebSocketHandler<SocketData> = {
 				ws.close(4009, "a host is already connected for this room");
 				return;
 			}
-			rooms.set(roomId, { host: ws, guests: new Map(), nextPeerId: 1 });
+			rooms.set(roomId, { host: ws, guests: new Map(), nextPeerId: 1, pausedAt: null, pongAt: 0 });
 			return;
 		}
 		const room = rooms.get(roomId);
@@ -80,15 +216,27 @@ export const relayWebsocket: WebSocketHandler<SocketData> = {
 			if (room.host !== ws) return;
 			const peerId = view.getUint32(0, false);
 			if (peerId === 0) {
-				for (const guest of room.guests.values()) forward(guest, message);
+				for (const guest of room.guests.values()) {
+					forward(guest, message);
+					if (guestBehind(guest, GUEST_HIGH_BYTES)) pauseHost(room);
+				}
 			} else {
 				const guest = room.guests.get(peerId);
-				if (guest) forward(guest, message);
+				if (guest) {
+					forward(guest, message);
+					if (guestBehind(guest, GUEST_HIGH_BYTES)) pauseHost(room);
+				}
 			}
 			return;
 		}
 		view.setUint32(0, ws.data.peerId, false);
 		forward(room.host, message);
+	},
+	drain(ws) {
+		// A guest caught up: its host may read on (checked here rather than waiting for the timer).
+		if (ws.data.role !== "guest") return;
+		const room = rooms.get(ws.data.roomId);
+		if (room?.pausedAt != null && ![...room.guests.values()].some(g => guestBehind(g, GUEST_LOW_BYTES))) resumeHost(room);
 	},
 	close(ws) {
 		const { roomId, role, peerId } = ws.data;
@@ -109,6 +257,8 @@ export const relayWebsocket: WebSocketHandler<SocketData> = {
 		if (room.guests.delete(peerId)) {
 			room.host.send(JSON.stringify({ t: "peer-left", peer: peerId }));
 		}
+		// The guest that held the host back may be the one leaving.
+		if (room.pausedAt !== null && ![...room.guests.values()].some(g => guestBehind(g, GUEST_LOW_BYTES))) resumeHost(room);
 	},
 };
 

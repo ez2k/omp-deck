@@ -1,2 +1,4 @@
 collab:
   autoStart: view
+  # See collab-overlay.yml.
+  relayUrl: ws://127.0.0.1:7472

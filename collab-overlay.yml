@@ -1,2 +1,5 @@
 collab:
   autoStart: control
+  # The dashboard's relay through its loopback host port (relay.ts HOST_PORT): it can slow a session
+  # down for a guest on a slow link instead of buffering for it.
+  relayUrl: ws://127.0.0.1:7472

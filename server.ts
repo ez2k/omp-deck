@@ -12,7 +12,7 @@ import {
 	cloudflareDns,
 	issueCertificate,
 } from "./acme";
-import { CLIENT_PATH, handleRelay, relayWebsocket } from "./relay";
+import { CLIENT_PATH, HOST_PORT, handleRelay, relayWebsocket, startHostPort } from "./relay";
 import {
 	addSubscription,
 	broadcast,
@@ -2000,7 +2000,8 @@ function startHttps(): void {
 function publicLink(url: string): { url: string; localOnly: boolean } {
 	const fragment = url.slice(url.indexOf("#") + 1);
 	const m = /^ws:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)(\/r\/.+)$/.exec(fragment);
-	if (!url.includes("#") || !m || Number(m[1]) !== PORT) return { url, localOnly: false };
+	// Sessions started here use HOST_PORT, the same relay behind a pausable loopback port.
+	if (!url.includes("#") || !m || (Number(m[1]) !== PORT && Number(m[1]) !== HOST_PORT)) return { url, localOnly: false };
 	const origin = publicOrigin();
 	if (!origin) return { url, localOnly: true };
 	return { url: `https://${origin}${CLIENT_PATH}#${origin}${m[2]}`, localOnly: false };
@@ -3141,7 +3142,8 @@ console.log(
 	`omp-web 실행 중: http://${HOST}:${PORT}  (로그인: http://${lanIp()}:${PORT}/?token=${encodeURIComponent(TOKEN)})`,
 );
 console.log("http 평문으로 서비스 중 — TLS 프록시 뒤 또는 신뢰된 LAN에서만 사용하세요.");
-console.log(`collab 릴레이: ws://127.0.0.1:${PORT}/r/… (omp용), 세션 화면: ${CLIENT_PATH}`);
+startHostPort(PORT);
+console.log(`collab 릴레이: ws://127.0.0.1:${PORT}/r/… (omp용, 대시보드 세션은 :${HOST_PORT}), 세션 화면: ${CLIENT_PATH}`);
 if (relaySettings.publicUrl) console.log(`외부 주소: ${relaySettings.publicUrl}`);
 else if (httpsServer) console.log(`HTTPS: https://${publicOrigin()}`);
 else if (httpsError) console.log(httpsError);
