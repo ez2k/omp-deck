@@ -368,15 +368,30 @@ export default function sessionBridge(pi: Pi): void {
 		pinChosen(ctx);
 	});
 	// A provider that answers "model not found" for the account in use (e.g. a model only some plans
-	// get): the dashboard remembers the pair and stops offering it.
-	pi.on<{ message?: { role?: string; provider?: string; model?: string; errorMessage?: string } }>("message_end", (event, ctx) => {
-		const m = event.message;
-		if (m?.role !== "assistant" || !m.provider || !m.model || !m.errorMessage) return;
-		if (!/not_found_error/.test(m.errorMessage) || !/\bmodel\b/i.test(m.errorMessage)) return;
-		const account = activeAccount(ctx, m.provider);
-		if (!account) return;
-		void call("/internal/model-unavailable", { method: "POST", body: JSON.stringify({ model: `${m.provider}/${m.model}`, account }) });
-	});
+	// get): the dashboard remembers the pair and stops offering it. A reply from the pair (the plan
+	// gained the model) clears that again; once per pair and process is enough.
+	const answered = new Set<string>();
+	pi.on<{ message?: { role?: string; provider?: string; model?: string; errorMessage?: string; stopReason?: string } }>(
+		"message_end",
+		(event, ctx) => {
+			const m = event.message;
+			if (m?.role !== "assistant" || !m.provider || !m.model) return;
+			const model = `${m.provider}/${m.model}`;
+			if (m.errorMessage) {
+				if (!/not_found_error/.test(m.errorMessage) || !/\bmodel\b/i.test(m.errorMessage)) return;
+				const account = activeAccount(ctx, m.provider);
+				if (!account) return;
+				answered.delete(`${model} ${account}`);
+				void call("/internal/model-unavailable", { method: "POST", body: JSON.stringify({ model, account }) });
+				return;
+			}
+			if (ctx.agent?.kind === "sub" || m.stopReason === "error" || m.stopReason === "aborted") return;
+			const account = activeAccount(ctx, m.provider);
+			if (!account || answered.has(`${model} ${account}`)) return;
+			answered.add(`${model} ${account}`);
+			void call("/internal/model-unavailable", { method: "POST", body: JSON.stringify({ model, account, available: true }) });
+		},
+	);
 	// One screen, one driver: on a remote computer the agent's relay leases the screen to one session
 	// (or remote task) at a time, in order. Another one using it makes this call wait its turn (the
 	// session shows that it waits) and then go ahead. Elsewhere `/internal/screen` does not exist.

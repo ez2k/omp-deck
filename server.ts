@@ -1045,25 +1045,55 @@ function accountBlockError(choice: Record<string, string>): string | null {
 // ---------- model access per account (learned from the provider's "model not found" replies) ----------
 
 const MODEL_ACCESS_FILE = path.join(DATA_DIR, "model-access.json");
-/** Account identity key -> model selectors its provider answered "not found" for under that account. */
-let modelUnavailable: Record<string, string[]> = {};
+/** Account identity key -> model selector -> when its provider last answered "not found" for it under that account. */
+let modelUnavailable: Record<string, Record<string, number>> = {};
+/** Plans change (a model granted to an account later), so a "not found" only counts for a day; any reply clears it sooner. */
+const MODEL_UNAVAILABLE_TTL_MS = 24 * 60 * 60_000;
 try {
-	modelUnavailable = JSON.parse(await fs.readFile(MODEL_ACCESS_FILE, "utf8")).unavailable ?? {};
+	const saved = JSON.parse(await fs.readFile(MODEL_ACCESS_FILE, "utf8")).unavailable ?? {};
+	// Lists from before the marks were dated are dropped: nothing says they still hold.
+	for (const [account, models] of Object.entries(saved)) if (!Array.isArray(models)) modelUnavailable[account] = models as Record<string, number>;
 } catch {}
 
-async function markModelUnavailable(account: string, selector: string): Promise<void> {
-	const list = modelUnavailable[account] ?? [];
-	if (list.includes(selector)) return;
-	modelUnavailable[account] = [...list, selector];
-	console.log(`[모델] ${selector}: ${account.replace(/^email:|\|org:.*$/g, "")} 계정에서 쓸 수 없음 (제공사 응답 404)`);
+const lacksModel = (account: string, selector: string) =>
+	Date.now() - (modelUnavailable[account]?.[selector] ?? 0) < MODEL_UNAVAILABLE_TTL_MS;
+
+/** The marks still in force, as account key -> model selectors (the dashboard greys those pairs out). */
+function unavailableModels(): Record<string, string[]> {
+	const out: Record<string, string[]> = {};
+	for (const [account, models] of Object.entries(modelUnavailable)) {
+		const live = Object.keys(models).filter(s => lacksModel(account, s));
+		if (live.length) out[account] = live;
+	}
+	return out;
+}
+
+async function saveModelAccess(): Promise<void> {
 	await fs.mkdir(DATA_DIR, { recursive: true });
 	await fs.writeFile(MODEL_ACCESS_FILE, JSON.stringify({ unavailable: modelUnavailable }, null, 2), { mode: 0o600 });
+}
+
+async function markModelUnavailable(account: string, selector: string): Promise<void> {
+	const fresh = lacksModel(account, selector);
+	(modelUnavailable[account] ??= {})[selector] = Date.now();
+	if (!fresh) console.log(`[모델] ${selector}: ${account.replace(/^email:|\|org:.*$/g, "")} 계정에서 쓸 수 없음 (제공사 응답 404)`);
+	await saveModelAccess();
+}
+
+/** A reply from `selector` under `account`: whatever was learned against the pair no longer holds. */
+async function markModelAvailable(account: string, selector: string): Promise<void> {
+	const models = modelUnavailable[account];
+	if (!models || !(selector in models)) return;
+	delete models[selector];
+	if (!Object.keys(models).length) delete modelUnavailable[account];
+	console.log(`[모델] ${selector}: ${account.replace(/^email:|\|org:.*$/g, "")} 계정에서 다시 쓸 수 있음 (응답 받음)`);
+	await saveModelAccess();
 }
 
 /** Why `selector` cannot run on the account `choice` pins for its provider; null when nothing is known against it. */
 function modelAccessError(selector: string, choice: Record<string, string>): string | null {
 	const key = choice[selector.slice(0, selector.indexOf("/"))];
-	if (!key || !modelUnavailable[key]?.includes(selector)) return null;
+	if (!key || !lacksModel(key, selector)) return null;
 	return `${selector}은(는) ${key.replace(/^email:|\|org:.*$/g, "")} 계정에서 쓸 수 없는 모델입니다 (제공사가 '모델 없음'으로 답했습니다). 다른 모델이나 계정을 고르세요`;
 }
 
@@ -1470,7 +1500,7 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 		if (!MODEL_RE.test(model) || !model.includes("/") || !/^email:[^\s|]{3,200}(\|org:[\w-]{1,80})?$/.test(account)) {
 			return json({ error: "invalid" }, 400);
 		}
-		await markModelUnavailable(account, model);
+		await (b.available === true ? markModelAvailable(account, model) : markModelUnavailable(account, model));
 		return json({ ok: true });
 	}
 	const controlPath = /^\/internal\/session-control\/([0-9a-f-]{36})(\/result)?$/.exec(pathname);
@@ -3073,7 +3103,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 		}
 		if (pathname === "/api/accounts" && method === "GET") {
 			try {
-				return json({ accounts: await listAccounts(), byCwd: accountPrefs.byCwd, modelUnavailable, blocked: accountBlocks() });
+				return json({ accounts: await listAccounts(), byCwd: accountPrefs.byCwd, modelUnavailable: unavailableModels(), blocked: accountBlocks() });
 			} catch {
 				return json({ accounts: [], byCwd: {} });
 			}
