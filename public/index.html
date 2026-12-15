@@ -3,38 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f4f5f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1013" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="omp">
-<title>omp collab</title>
+<meta name="apple-mobile-web-app-title" content="omp deck">
+<title>세션 · omp deck</title>
+<script type="module">
+const theme = document.getElementById("theme");
+const system = matchMedia("(prefers-color-scheme: dark)");
+const modes = { auto: ["시스템 설정", "monitor"], light: ["라이트", "sun"], dark: ["다크", "moon"] };
+let mode = localStorage.getItem("deck.theme") || "auto";
+function apply() {
+	const dark = mode === "dark" || (mode === "auto" && system.matches);
+	document.documentElement.style.colorScheme = dark ? "dark" : "light";
+	document.querySelector('meta[name="theme-color"]').content = dark ? "#191e29" : "#ffffff";
+	theme.title = `테마: ${modes[mode][0]} · 눌러서 변경`;
+	theme.setAttribute("aria-label", theme.title);
+	theme.querySelector("use").setAttribute("href", "#i-" + modes[mode][1]);
+}
+theme.onclick = () => {
+	mode = { auto: "light", light: "dark", dark: "auto" }[mode];
+	localStorage.setItem("deck.theme", mode);
+	apply();
+};
+system.onchange = apply;
+apply();
+</script>
 <style>
 :root {
 	color-scheme: light dark;
-	--bg: light-dark(#f5f6fa, #0b0c10);
-	--bg-glow: light-dark(#e9ecff, #151a33);
-	--card: light-dark(#ffffff, #12141a);
-	--card-hover: light-dark(#fbfbfe, #161922);
-	--fg: light-dark(#14161c, #e9eaf0);
-	--muted: light-dark(#6a6f7d, #8b90a0);
-	--faint: light-dark(#9aa0ad, #5d6272);
-	--border: light-dark(#e4e6ee, #22252e);
-	--border-strong: light-dark(#d3d6e0, #2e323d);
-	--surface: light-dark(#f1f2f7, #1a1d25);
-	--accent: light-dark(#4f5bd5, #8b95ff);
-	--accent-2: light-dark(#8b5cf6, #b38cff);
-	--accent-fg: #fff;
-	--accent-soft: light-dark(#eef0ff, #1c2140);
-	--ok: light-dark(#16a34a, #4ade80);
-	--warn: light-dark(#d97706, #fbbf24);
-	--err: light-dark(#dc2626, #f87171);
-	--radius: 14px;
-	--shadow: 0 1px 1px light-dark(#0f172a0a, #0008), 0 8px 24px -12px light-dark(#0f172a2e, #000c);
-	--shadow-lg: 0 24px 64px -16px light-dark(#0f172a55, #000);
+	--bg: light-dark(#f5f7fb, #10141d);
+	--card: light-dark(#fff, #191e29);
+	--card-hover: light-dark(#f7f9fd, #222938);
+	--fg: light-dark(#182239, #eef3fd);
+	--muted: light-dark(#55637c, #b1bdd1);
+	--faint: light-dark(#697791, #96a4bd);
+	--border: light-dark(#e0e5ee, #2c3546);
+	--border-strong: light-dark(#c8d0df, #465169);
+	--surface: light-dark(#f0f3f8, #242c3b);
+	--accent: light-dark(#2b56db, #95b5ff);
+	--accent-2: light-dark(#7145c7, #c1a6ff);
+	--accent-soft: light-dark(#ecf2ff, #223559);
+	--ok: light-dark(#087958, #63e4b1);
+	--warn: light-dark(#a55804, #ffbd65);
+	--err: light-dark(#c62e46, #ff94a1);
+	--radius: 16px;
+	--shadow: 0 2px 5px #13265306, 0 1px 2px #13265304;
+	--shadow-lg: 0 18px 62px -12px light-dark(#0f214c44, #000b);
+	--gutter: max(clamp(20px, 4vw, 68px), env(safe-area-inset-left), env(safe-area-inset-right));
 	--mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-	font-family: Pretendard, "Pretendard Variable", -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", sans-serif;
+	font-family: Inter, Pretendard, "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", system-ui, "Noto Sans KR", sans-serif;
 	font-size: 14px;
 	font-feature-settings: "tnum" 1;
 	-webkit-text-size-adjust: 100%;
@@ -44,8 +63,7 @@
 [hidden] { display: none !important; }
 body {
 	margin: 0; color: var(--fg); min-height: 100dvh;
-	background: radial-gradient(1200px 500px at 15% -10%, var(--bg-glow), transparent 60%), var(--bg);
-	background-attachment: fixed;
+	background: var(--bg); letter-spacing: -.012em; line-height: 1.5; word-break: keep-all;
 }
 .muted { color: var(--muted); }
 ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -53,20 +71,19 @@ button, input, textarea, select { font: inherit; color: inherit; }
 svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 button {
 	display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
-	min-height: 34px; padding: .35rem .85rem; border: 1px solid var(--border); border-radius: 10px;
-	background: var(--card); cursor: pointer; white-space: nowrap; font-weight: 500;
+	min-height: 38px; padding: .4rem .9rem; border: 1px solid var(--border); border-radius: 9px;
+	background: var(--card); cursor: pointer; white-space: nowrap; font-weight: 600; letter-spacing: -.015em;
 	-webkit-tap-highlight-color: transparent;
 	transition: background .15s, border-color .15s, color .15s, box-shadow .15s, transform .08s;
 }
 button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--card-hover); }
 button:active:not(:disabled) { transform: scale(.98); }
-button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { opacity: .4; cursor: not-allowed; }
 button.primary {
-	background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; color: var(--accent-fg); font-weight: 600;
-	box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--accent) 70%, transparent);
+	background: #315bea; border-color: transparent; color: white; box-shadow: 0 2px 4px #2145c125;
 }
-button.primary:hover:not(:disabled) { background: linear-gradient(135deg, var(--accent), var(--accent-2)); filter: brightness(1.08); border-color: transparent; }
+button.primary:hover:not(:disabled) { background: #2349ce; border-color: transparent; }
 button.danger { color: var(--err); }
 button.danger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--err) 50%, transparent); background: color-mix(in srgb, var(--err) 8%, var(--card)); }
 button.ghost { background: transparent; border-color: transparent; }
@@ -74,84 +91,102 @@ button.ghost:hover:not(:disabled) { background: var(--surface); border-color: tr
 button.icon { min-width: 34px; padding: .35rem; font-size: 1.05rem; line-height: 1; }
 button.sq { width: 36px; padding: 0; }
 input, textarea, select {
-	padding: .6rem .75rem; border: 1px solid var(--border); border-radius: 10px;
-	background: var(--card); width: 100%; transition: border-color .15s, box-shadow .15s;
+	padding: .68rem .8rem; border: 1px solid var(--border-strong); border-radius: 9px;
+	background: var(--card); width: 100%; min-width: 0; transition: border-color .15s, box-shadow .15s;
+	accent-color: var(--accent); font-weight: 400;
 }
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 code, .mono { font-family: var(--mono); font-size: .86em; }
 
-/* ---------- top bar ---------- */
-.topbar {
-	position: sticky; top: 0; z-index: 4;
-	background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: saturate(1.4) blur(14px);
-	border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-	padding: max(.65rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) .65rem max(1.25rem, env(safe-area-inset-left));
-}
-.topbar-inner { max-width: 1400px; margin: 0 auto; display: flex; align-items: center; gap: .5rem; }
-.brand { display: flex; align-items: center; gap: .65rem; margin-right: auto; min-width: 0; }
-.logo {
-	width: 30px; height: 30px; border-radius: 9px; flex: none; display: grid; place-items: center;
-	background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 800; font-size: .95rem;
-	box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--accent) 80%, transparent);
-}
-.brand h1 { font-size: 1.05rem; margin: 0; letter-spacing: -.02em; white-space: nowrap; font-weight: 700; }
-#refreshed { display: inline-flex; align-items: center; gap: .35rem; font-size: .78rem; white-space: nowrap; color: var(--faint); }
-#refreshed::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
-#refreshed.stale::before { background: var(--err); box-shadow: 0 0 0 3px color-mix(in srgb, var(--err) 22%, transparent); }
-.top-actions, .top-misc { display: flex; gap: .25rem; align-items: center; }
-.top-actions form, .top-misc form { margin: 0; }
-.top-divider { width: 1px; height: 22px; background: var(--border); margin: 0 .3rem; }
-.tb { color: var(--muted); }
-.tb:hover:not(:disabled) { color: var(--fg); }
-.tb .lbl { font-size: .86rem; }
-main { max-width: 1400px; margin: 0 auto; padding: 1.25rem max(1.25rem, env(safe-area-inset-right)) calc(5rem + env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left)); }
-.section-head { display: flex; align-items: center; gap: .75rem 1rem; flex-wrap: wrap; margin: .25rem 0 1rem; }
-.section-title { display: flex; align-items: baseline; gap: .5rem; margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.02em; }
-.count { font-weight: 500; color: var(--faint); font-size: .9rem; }
-.stats { display: flex; gap: .4rem; flex-wrap: wrap; }
-.stat {
-	display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .7rem; border-radius: 999px;
-	background: var(--card); border: 1px solid var(--border); font-size: .82rem; color: var(--muted);
-}
-.stat b { color: var(--fg); font-weight: 700; }
-.stat .d { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-.stat.ok .d { background: var(--ok); }
-.stat.warn .d { background: var(--warn); }
-.stat.warn { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); }
-.usage { display: flex; gap: .4rem; flex-wrap: wrap; margin-left: auto; }
-.usage-chip {
-	display: inline-flex; align-items: center; gap: .65rem; padding: .3rem .7rem; border-radius: 999px;
-	background: var(--card); border: 1px solid var(--border); font-size: .76rem; color: var(--muted);
-}
-.u-meters { display: inline-flex; align-items: center; gap: .65rem; }
-.usage-chip .u-name { display: inline-flex; align-items: baseline; gap: .3rem; min-width: 0; font-weight: 700; color: var(--fg); white-space: nowrap; }
-/* Which account, when a provider has several: short and truncated, so chips stay one row. */
-.usage-chip .u-acct { max-width: 5.5em; overflow: hidden; text-overflow: ellipsis; font-weight: 500; font-size: .7rem; color: var(--muted); }
-.u-meter { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
-.u-bar { width: 38px; height: 5px; border-radius: 3px; background: var(--surface); overflow: hidden; }
-.u-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
-.u-meter.warn .u-bar i { background: var(--warn); }
-.u-meter.bad .u-bar i { background: var(--err); }
-.u-meter .u-pct { font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums; }
-.u-meter .u-reset { font-size: .7rem; color: var(--faint); font-variant-numeric: tabular-nums; }
-.u-meter.warn .u-pct { color: var(--warn); }
-.u-meter.bad .u-pct { color: var(--err); }
+/* ---------- navigation and workspace ---------- */
+.topbar { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--border); padding: env(safe-area-inset-top) var(--gutter) 0; }
+.topbar-inner, main { max-width: 1380px; margin: auto; }
+.topbar-inner, .brand, .nav, .tools, .section-head, .toolbar, .view-switch, .stats, .session-search { display: flex; align-items: center; }
+.topbar-inner { min-height: 68px; gap: clamp(22px, 3vw, 56px); }
+.brand { gap: 10px; font-weight: 760; font-size: 21px; letter-spacing: -.055em; white-space: nowrap; }
+.nav { align-self: stretch; gap: clamp(14px, 2.1vw, 36px); }
+.nav button { color: var(--muted); align-self: stretch; border-radius: 0; position: relative; padding: 0; gap: 7px; }
+.nav button.ghost:is(:hover:not(:disabled), [aria-current]) { background: transparent; color: var(--accent); }
+.nav button[aria-current]::before { content: ""; position: absolute; inset: auto 0 -1px; height: 3px; border-radius: 3px; background: var(--accent); }
+.nav svg.i, .tools svg.i { width: 18px; height: 18px; }
+.tools { gap: 4px; margin-left: auto; color: var(--muted); }
+.tools form { margin: 0; }
+.tools button, #menu { width: 38px; padding: 0; }
+#menu { display: none; }
+#refreshed { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-right: 10px; white-space: nowrap; }
+#refreshed::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #19b67c; box-shadow: 0 0 0 3px #19b67c1c; }
+#refreshed.stale::before { background: var(--err); box-shadow: 0 0 0 3px #d649501c; }
+main { width: calc(100% - 2 * var(--gutter)); padding: 30px 0 calc(5rem + env(safe-area-inset-bottom)); }
+.section-head { gap: 10px; margin-bottom: 22px; }
+.section-head button { height: 41px; box-shadow: var(--shadow); gap: 7px; padding-inline: 16px; }
+.section-head svg.i { width: 18px; height: 18px; }
+.section-title { display: flex; align-items: center; gap: 10px; font-size: 26px; letter-spacing: -.045em; margin: 0 auto 0 0; }
+.count { background: light-dark(#e5ebf6, #283248); color: var(--muted); padding: 1px 9px; border-radius: 8px; font-size: 15px; letter-spacing: 0; font-weight: 650; }
+.count:empty { display: none; }
+.usage { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(320px,100%),1fr)); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+.usage-chip { padding: 18px 22px; min-width: 0; outline: 1px solid var(--border); --meter: light-dark(#3465ed, #83aaff); }
+.u-name { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 700; }
+.u-acct { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 450; color: var(--muted); }
+.u-name svg.i { width: 21px; height: 21px; color: var(--meter); stroke-width: 2.4; }
+.u-meters { display: flex; gap: 18px; margin-top: 11px; }
+.usage-chip.anthropic { --meter: light-dark(#e07b50, #f59468); }
+.u-meter { display: grid; grid-template-columns: 1fr auto; flex: 1; gap: 5px; color: var(--muted); font-size: 13px; }
+.u-pct { font-weight: 650; color: var(--fg); }
+.u-bar { grid-column: 1/-1; height: 5px; background: var(--surface); border-radius: 4px; overflow: hidden; }
+.u-bar i { display: block; height: 100%; border-radius: inherit; background: var(--meter); }
+.u-reset { grid-column: 1/-1; font-size: 12px; color: var(--faint); }
+.u-meter.warn { --meter: var(--warn); }
+.u-meter.bad { --meter: var(--err); }
+.u-meter:is(.warn,.bad) .u-pct { color: var(--meter); }
+#usage-toggle { display: none; }
+.toolbar { margin: 26px 0 16px; gap: 12px; flex-wrap: wrap; }
+.stats { gap: 5px; margin-right: auto; }
+.stat { gap: 7px; font-size: 14px; color: var(--muted); border-color: transparent; background: none; padding: 0 12px; }
+.stat b { font-size: 12px; font-weight: 650; color: var(--faint); }
+.stat .d { width: 7px; height: 7px; border-radius: 50%; background: #97a3b9; }
+.stat.busy .d { background: #12b47e; }
+.stat.attention .d { background: #ee9a28; }
+.stat.error .d { background: var(--err); }
+.stat[aria-pressed=true], .stat[aria-pressed=true]:hover:not(:disabled) { background: var(--fg); color: var(--card); border-color: transparent; }
+.stat[aria-pressed=true] b { color: inherit; opacity: .8; }
+.session-search { position: relative; width: min(26vw, 270px); color: var(--faint); }
+.session-search svg.i { position: absolute; left: 12px; width: 17px; height: 17px; }
+.session-search input { border-color: var(--border); height: 39px; padding-inline: 38px 31px; font-size: 13px; color: var(--fg); }
+.session-search kbd { position: absolute; right: 10px; padding: 0 5px; border-radius: 5px; border: 1px solid var(--border); background: var(--bg); font: 12px/18px var(--mono); }
+.session-search input:not(:placeholder-shown) + kbd, .session-search input:focus + kbd { display: none; }
+.view-switch { border: 1px solid var(--border); border-radius: 10px; background: var(--card); padding: 3px; }
+.view-switch button { border-radius: 7px; color: var(--muted); min-height: 31px; width: 34px; padding: 0; }
+.view-switch button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.view-switch svg.i { width: 17px; height: 17px; }
 
 /* ---------- host cards ---------- */
-.hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 1rem; }
+.hosts { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(350px,100%),1fr)); gap: 18px; }
 .card {
-	position: relative; overflow: hidden;
-	background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
-	padding: 1rem 1.1rem 1rem 1.25rem; display: flex; flex-direction: column; gap: .7rem; min-width: 0;
-	transition: border-color .15s, transform .15s, box-shadow .15s;
+	position: relative; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+	padding: 18px 20px 14px; display: flex; flex-direction: column; gap: 14px; min-width: 0; scroll-margin-top: 90px;
+	transition: border-color .15s, box-shadow .15s;
 }
-.card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: transparent; }
-.card[data-state="busy"]::before { background: var(--ok); opacity: 1; }
-.card[data-state="attention"]::before { background: var(--warn); opacity: 1; }
-.card[data-state="error"]::before { background: var(--err); opacity: 1; }
-.card[data-state="attention"] { border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
-@media (hover: hover) { .card:not(.pending):hover { border-color: var(--border-strong); transform: translateY(-1px); box-shadow: var(--shadow), 0 16px 32px -20px light-dark(#0f172a40, #000); } }
-.card-top { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
+.card[data-state="attention"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); }
+.card[data-state="error"] { border-color: color-mix(in srgb, var(--err) 45%, var(--border)); }
+@media (hover: hover) { .card:not(.pending):hover { border-color: var(--border-strong); box-shadow: 0 5px 18px #14264b0c; } }
+.card-top { display: flex; align-items: center; gap: 8px; }
+.project { display: flex; flex: 1; align-items: center; gap: 11px; min-width: 0; }
+.project-art { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: light-dark(hsl(var(--h) 62% 44%), hsl(var(--h) 90% 78%)); background: light-dark(hsl(var(--h) 90% 96%), hsl(var(--h) 34% 24%)); }
+.project-art svg.i { width: 22px; height: 22px; }
+.project-info { min-width: 0; flex: 1; }
+.project-info b, .project-info small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.project-info b { font-size: 15px; font-weight: 720; }
+.project-info small { font: 11.5px/1.5 var(--mono); color: var(--faint); }
+.tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.tags:empty { display: none; }
+.card .pill { padding: 4px 9px; font-size: 12px; gap: 6px; }
+.card .pill.busy .dot { background: #11b480; }
+.card .more { color: var(--muted); margin-right: -8px; padding: 0; width: 32px; min-height: 32px; }
+.more svg.i { width: 20px; height: 20px; }
+.popup { position: absolute; z-index: 3; right: 13px; top: 56px; padding: 5px; width: min(246px,94%); border: 1px solid var(--border); background: var(--card); border-radius: 12px; box-shadow: var(--shadow-lg); }
+.popup button { justify-content: flex-start; gap: 10px; padding: 8px 10px; font-size: 13px; width: 100%; font-weight: 500; }
+.popup .danger { margin-top: 3px; }
+.popup small { display: block; overflow-wrap: anywhere; padding: 6px 10px; color: var(--muted); border-bottom: 1px solid var(--border); }
 .card-top .spacer { flex: 1; }
 .pill { display: inline-flex; align-items: center; gap: .35rem; padding: .16rem .55rem; border-radius: 999px; font-size: .75rem; font-weight: 600; background: var(--surface); color: var(--muted); white-space: nowrap; }
 .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -166,18 +201,14 @@ main { max-width: 1400px; margin: 0 auto; padding: 1.25rem max(1.25rem, env(safe
 .badge.maybe { border-color: var(--warn); color: var(--warn); }
 .badge.node { display: inline-flex; align-items: center; gap: .3rem; border-color: transparent; background: color-mix(in srgb, var(--accent-2) 14%, transparent); color: var(--accent-2); }
 .badge.node svg.i { width: 12px; height: 12px; }
-.card-title { font-weight: 700; font-size: 1.06rem; line-height: 1.35; letter-spacing: -.015em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card-title { font-weight: 680; font-size: 17px; line-height: 1.42; letter-spacing: -.027em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
 .gen { color: var(--faint); font-size: .72rem; font-weight: 500; margin-left: .4rem; }
-.title-row { display: flex; align-items: flex-start; gap: .25rem; }
-.title-row .card-title { flex: 1; min-width: 0; }
-.title-row .rename { min-height: 0; width: 28px; height: 28px; padding: 0; color: var(--faint); }
-.title-row .rename:hover:not(:disabled) { color: var(--accent); }
-@media (hover: hover) { .card .rename { opacity: 0; } .card:hover .rename, .card .rename:focus-visible { opacity: 1; } }
-.meta { display: flex; flex-direction: column; gap: .3rem; font-size: .84rem; color: var(--muted); margin: 0; }
-.meta-row { display: flex; align-items: center; gap: .5rem; min-width: 0; }
-.meta-row svg.i { width: 14px; height: 14px; color: var(--faint); }
+.meta { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); margin: -6px 0 0; }
+.meta-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.meta-row svg.i, .time svg.i { width: 15px; height: 15px; color: var(--faint); }
 .meta-row .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta-row .v.mono { color: var(--fg); }
+.meta-row button.model-btn { min-height: 26px; max-width: calc(100% - 20px); gap: 7px; }
 .model-btn { display: inline-flex; align-items: center; gap: .35rem; min-height: 0; max-width: 100%; padding: .05rem .4rem; margin-left: -.4rem; border: 1px solid transparent; border-radius: 7px; background: transparent; color: inherit; font-weight: 400; font-size: inherit; }
 .model-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface); color: var(--fg); }
 .model-btn:disabled { opacity: 1; cursor: default; }
@@ -185,24 +216,43 @@ main { max-width: 1400px; margin: 0 auto; padding: 1.25rem max(1.25rem, env(safe
 .model-btn .th { flex: none; padding: 0 .35rem; border-radius: 5px; background: var(--surface); font-size: .72rem; font-weight: 600; color: var(--muted); }
 .model-btn .th.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 .model-btn svg.i { width: 12px; height: 12px; color: var(--faint); }
-.meta-row .sep { color: var(--faint); }
-.chip-copy {
-	display: flex; align-items: center; justify-content: flex-start; gap: .5rem; width: 100%; min-height: 0;
-	padding: .45rem .6rem; border-radius: 9px; background: var(--surface); border: 1px solid transparent;
-	font-family: var(--mono); font-size: .76rem; font-weight: 400; color: var(--muted); cursor: pointer; overflow: hidden;
+.actions { display: flex; align-items: center; gap: 4px; margin-top: auto; }
+.card .actions { border-top: 1px solid var(--border); padding-top: 11px; color: var(--muted); }
+.actions .time { display: flex; align-items: center; gap: 5px; font-size: 12px; margin-right: auto; white-space: nowrap; }
+.time svg.i:not(:first-child) { margin-left: 8px; }
+.actions .sq { flex: none; padding: 0; width: 33px; min-height: 34px; }
+.actions svg.i { width: 17px; height: 17px; }
+.actions .join { color: var(--accent); background: var(--accent-soft); border-color: transparent; padding-inline: 14px; min-height: 35px; margin-left: 4px; font-size: 13px; }
+.actions .join:hover:not(:disabled) { background: #315bea; color: white; border-color: transparent; }
+.actions .join svg.i { width: 15px; height: 15px; stroke-width: 2.3; }
+.hosts.list { display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 1020px) {
+	.hosts.list .card:not(.pending) { display: grid; grid-template-columns: 21% minmax(0,1fr) 21% auto auto; grid-template-rows: auto auto; row-gap: 4px; align-items: center; padding: 14px 18px; }
+	.hosts.list .card-top { display: contents; }
+	.hosts.list .project { grid-area: 1/1/3; }
+	.hosts.list .card-top > .pill { grid-area: 2/2; justify-self: start; }
+	.hosts.list .card-title { grid-area: 1/2; font-size: 15px; }
+	.hosts.list .card-top .more { grid-area: 1/5; }
+	.hosts.list .meta { grid-area: 1/3; margin: 0; min-width: 0; }
+	.hosts.list .card .actions { grid-area: 1/4; border: none; margin: 0; padding: 0; }
+	.hosts.list .tags, .hosts.list .plan-alert { grid-column: 2/-1; }
+	.hosts.list .meta, .hosts.list .card .actions, .hosts.list .card-top .more { grid-row: 1/3; }
 }
-.chip-copy .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.chip-copy svg.i { width: 14px; height: 14px; color: var(--faint); }
-.chip-copy:hover:not(:disabled) { border-color: var(--border-strong); color: var(--fg); background: var(--surface); }
-.actions { display: flex; gap: .4rem; margin-top: auto; padding-top: .15rem; }
-.actions .grow { flex: 1 1 0; }
-.actions .sq { flex: none; }
+@media (max-width: 1019px) {
+	.hosts.list .card:not(.pending) { gap: 8px; padding-block: 12px; }
+	.hosts.list .project-art { display: none; }
+	.hosts.list .project-info { display: flex; align-items: baseline; gap: 8px; }
+	.hosts.list .project-info b { flex: none; max-width: 50%; }
+	.hosts.list .card-title { font-size: 15px; }
+	.hosts.list .meta { flex-direction: row; flex-wrap: wrap; gap: 0 14px; margin: 0; }
+	.hosts.list .actions { padding-top: 7px; }
+}
 .card.pending { border-style: dashed; box-shadow: none; background: transparent; }
 .card.pending.expired { border-color: var(--warn); }
 .spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .empty { text-align: center; padding: 3.5rem 1rem; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: color-mix(in srgb, var(--card) 50%, transparent); }
-.empty .logo { width: 44px; height: 44px; margin: 0 auto 1rem; border-radius: 12px; font-size: 1.2rem; }
+.empty > svg.i { width: 32px; height: 32px; margin-bottom: .6rem; color: var(--accent); }
 .empty p { margin: .25rem 0 1.2rem; }
 .empty button { margin: 0 .2rem; }
 
@@ -217,6 +267,35 @@ main { max-width: 1400px; margin: 0 auto; padding: 1.25rem max(1.25rem, env(safe
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
 
 /* ---------- dialogs ---------- */
+html:has(dialog[open]) { overflow: hidden; }
+html { scrollbar-gutter: stable; }
+dialog .toast { position: absolute; inset: auto 12px 12px; margin: auto; width: fit-content; z-index: 2; pointer-events: none; }
+dialog#action-dialog { width: min(430px, 94vw); }
+#action-form { min-height: 0; display: flex; flex-direction: column; }
+#action-message { white-space: pre-line; overflow-wrap: anywhere; margin: 0; color: var(--muted); }
+#action-value { margin-top: 14px; }
+#action-form .dlg-foot { justify-content: flex-end; }
+button.destructive, button.destructive:hover:not(:disabled) { color: white; background: #c62e46; border-color: transparent; }
+.dlg-foot .msg:empty { visibility: hidden; }
+.dlg-head button[data-close] { color: var(--muted); width: 38px; }
+.dlg-body { overflow-wrap: anywhere; }
+.dlg-body select { text-overflow: ellipsis; }
+.dlg-body select:disabled { opacity: .6; }
+.dlg-head h2 svg.i { width: 20px; height: 20px; margin-right: 10px; color: var(--accent); vertical-align: -4px; }
+#settings-form { gap: 0; }
+#settings-form label { padding: 14px 0; }
+#settings-form label:first-child { padding-top: 0; }
+#settings-form label + label { border-top: 1px solid var(--border); }
+#settings-form .switch { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; cursor: pointer; }
+.switch input { grid-area: 1/2/3; align-self: center; appearance: none; padding: 3px; margin: 0; width: 42px; height: 24px; background: var(--border-strong); border: none; border-radius: 999px; cursor: pointer; }
+.switch input::before { content: ""; display: block; width: 18px; height: 18px; background: white; box-shadow: 0 1px 4px #0002; border-radius: 50%; transition: transform .15s; }
+.switch input:checked { background: #315bea; }
+.switch input:checked::before { transform: translateX(18px); }
+.switch input:disabled { opacity: .5; cursor: not-allowed; }
+#loading .spinner { display: inline-block; vertical-align: -2px; margin-right: 5px; }
+.dlg-body details.setup { border: 1px solid var(--border); border-radius: 12px; padding: 0 16px; margin-top: 16px; }
+.setup summary { padding: 14px 0; font-weight: 650; cursor: pointer; }
+.setup[open] { padding-bottom: 14px; }
 dialog.modal {
 	width: min(640px, 94vw); max-height: min(90dvh, 900px); padding: 0;
 	border: 1px solid var(--border); border-radius: 18px; background: var(--card); color: var(--fg);
@@ -225,22 +304,29 @@ dialog.modal {
 dialog.modal[open] { display: flex; flex-direction: column; animation: dlg-in .18s ease-out; }
 @keyframes dlg-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 dialog.modal::backdrop { background: light-dark(#0f172a59, #000b); backdrop-filter: blur(6px); }
-.dlg-head { display: flex; align-items: center; gap: .6rem; padding: .95rem 1rem .95rem 1.35rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.dlg-head h2 { margin: 0; font-size: 1.05rem; font-weight: 700; letter-spacing: -.015em; flex: 1; min-width: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dlg-body { padding: 1.1rem 1.35rem 1.35rem; overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
-.dlg-foot { display: flex; align-items: center; gap: .5rem; padding: .8rem 1.35rem calc(.8rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 60%, var(--card)); }
-.dlg-foot .msg { flex: 1; color: var(--err); font-size: .88rem; min-width: 0; }
-form.grid { display: grid; grid-template-columns: 1fr 1fr; gap: .85rem; }
-form.grid label { display: flex; flex-direction: column; gap: .3rem; font-size: .88rem; font-weight: 500; }
+.dlg-head { display: flex; align-items: center; gap: .6rem; padding: 15px 18px 15px 24px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.dlg-head h2 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.025em; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg-body { padding: 22px 24px 24px; overflow: auto; flex: 1; min-height: 0; overscroll-behavior: contain; }
+.dlg-foot { display: flex; align-items: center; gap: .6rem; padding: 15px 24px calc(15px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--card-hover); }
+.dlg-foot button { min-height: 41px; padding-inline: 18px; }
+.dlg-foot .msg { flex: 1; color: var(--err); font-size: .92rem; min-width: 0; overflow-wrap: anywhere; }
+form.grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 14px; }
+form.grid label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; min-width: 0; }
 form.grid .full { grid-column: 1 / -1; }
 form.grid textarea { min-height: 6rem; resize: vertical; }
-form.grid small { font-weight: 400; font-size: .8rem; }
+form.grid small { font-weight: 400; font-size: 12.5px; line-height: 1.6; }
 form.grid label.check { flex-direction: row; align-items: center; gap: .5rem; font-weight: 400; }
 form.grid label.check input { width: auto; }
 form.grid .field { display: flex; flex-direction: column; gap: .3rem; font-size: .88rem; }
 .acct-selects { display: grid; gap: .85rem; }
 .acct-selects:empty { display: none; }
-form.grid .field > label { font-weight: 500; }
+.acct-selects, .acct-selects > *, .field { min-width: 0; }
+.acct-selects:not(:empty) { background: var(--bg); border-radius: 11px; padding: 13px 15px; }
+.account-info { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.account-info b { color: var(--fg); margin-right: 8px; }
+.acct-selects > .current { order: -1; }
+.acct-selects > .other { border-top: 1px solid var(--border); padding-top: 12px; }
+.acct-selects > .other > span { color: var(--muted); font-size: 13px; }
 .cwd-row { display: flex; gap: .4rem; }
 .cwd-row input { flex: 1; min-width: 0; }
 .cwd-row button { flex: none; }
@@ -266,8 +352,8 @@ form.grid .field > label { font-weight: 500; }
 .db-count { flex: 1; font-size: .78rem; }
 .db-foot button { min-height: 32px; font-size: .85rem; }
 
-dialog#doc-dialog, dialog#resume-dialog { width: min(1180px, 97vw); }
-dialog#doc-dialog { height: 92dvh; }
+dialog#resume-dialog { width: min(860px, 96vw); }
+dialog#doc-dialog { height: 92dvh; width: min(1320px, 97vw); }
 .doc-head #doc-meta { font-size: .85rem; order: 2; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-head [data-close], .doc-head #doc-download, .doc-head #doc-copy-path, .doc-head #doc-upload { order: 3; }
 .doc-upload-status { margin: 0 .75rem .5rem; padding: .45rem .6rem; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -277,24 +363,25 @@ dialog#doc-dialog { height: 92dvh; }
 .media-view audio { width: min(100%, 560px); margin-top: 2rem; }
 .media-view iframe { width: 100%; height: 72dvh; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 #doc-back { display: none; }
-.doc-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px 1fr; }
-.doc-side { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
-.doc-side input { margin: .75rem; width: auto; }
+.doc-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(300px,27vw,360px) minmax(0,1fr); }
+.doc-side { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+.doc-side input { margin: 14px; width: auto; }
 .doc-list { overflow: auto; flex: 1; padding: 0 .5rem 1rem; }
-.doc-group { font-size: .75rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: .8rem .5rem .3rem; }
-.doc-item { display: block; width: 100%; text-align: left; min-height: 0; padding: .4rem .55rem; border: 0; border-radius: 6px; background: transparent; white-space: normal; }
+.doc-group { position: sticky; top: 0; z-index: 1; background: var(--bg); font-size: 12px; font-weight: 650; color: var(--muted); padding: 10px; }
+.doc-item { width: 100%; text-align: left; min-height: 44px; padding: 9px 10px; border: 0; border-radius: 9px; background: transparent; white-space: normal; }
 .doc-item:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.doc-item.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 600; }
+.doc-item.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
+.doc-item.active .kind { border-color: transparent; background: var(--card); color: var(--accent); }
 .doc-item .file { display: block; overflow-wrap: anywhere; font-size: .88rem; }
 .doc-item .dir { display: block; font-family: var(--mono); font-size: .72rem; color: var(--muted); overflow-wrap: anywhere; }
 .doc-item .when { font-size: .72rem; color: var(--muted); }
 .doc-empty { color: var(--muted); font-size: .85rem; padding: .3rem .55rem; }
 .doc-filters { display: flex; gap: .3rem; padding: 0 .75rem .5rem; flex-wrap: wrap; }
-.doc-filters button { min-height: 0; padding: .2rem .65rem; font-size: .8rem; border-radius: 999px; }
+.doc-filters button { flex: 1; min-height: 34px; padding: 4px 7px; font-size: 12px; border-radius: 8px; }
 .doc-filters button.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent); font-weight: 600; }
 .doc-item { display: flex; align-items: center; justify-content: flex-start; gap: .55rem; font-weight: 400; }
 .doc-item .txt { flex: 1; min-width: 0; }
-.doc-item .kind { flex: none; width: 2.5rem; text-align: center; font-size: .6rem; font-weight: 700; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: .05rem 0; }
+.doc-item .kind { flex: none; width: 38px; text-align: center; font-size: 10px; font-weight: 700; color: var(--muted); border: 1px solid var(--border); border-radius: 7px; padding: 8px 0; background: var(--card); }
 .doc-item .thumb { flex: none; width: 2.5rem; height: 2.5rem; object-fit: cover; border-radius: 5px; background: var(--card); }
 .img-view { display: flex; flex-direction: column; align-items: center; gap: .75rem; }
 .img-view img { max-width: 100%; max-height: 68dvh; object-fit: contain; border-radius: 8px; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 50% / 16px 16px; }
@@ -304,7 +391,8 @@ dialog#doc-dialog { height: 92dvh; }
 .file-note .actions { justify-content: center; margin-top: 1rem; }
 .plan-alert { display: flex; align-items: center; gap: .6rem; padding: .55rem .75rem; border-radius: 10px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 600; font-size: .9rem; }
 .plan-alert span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plan-alert button { color: var(--fg); }
+.plan-alert button.primary { background: var(--card); color: var(--warn); }
+.plan-alert button.primary:hover:not(:disabled) { background: var(--card-hover); }
 dialog#planrev-dialog { width: min(1000px, 96vw); height: 92dvh; }
 #planrev-body { font-size: 15px; line-height: 1.7; }
 #planrev-body h1 { font-size: 1.45em; border-bottom: 1px solid var(--border); padding-bottom: .3em; }
@@ -319,7 +407,7 @@ dialog#planrev-dialog { width: min(1000px, 96vw); height: 92dvh; }
 .planrev-foot .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .planrev-foot .row[hidden] { display: none; }
 .planrev-foot textarea { min-height: 4.5rem; resize: vertical; }
-.planrev-foot select { width: auto; }
+.planrev-foot select { width: auto; max-width: 100%; }
 .planrev-choices { display: flex; gap: .5rem; flex-wrap: wrap; }
 .planrev-choices button { flex: 1 1 9rem; }
 #doc-body { font-size: 15px; line-height: 1.7; padding: 1rem 1.75rem 2rem; }
@@ -350,8 +438,8 @@ form[role="search"] { display: contents; }
 .resume-item .sub { font-size: .82rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: .15rem; }
 .resume-item .side { display: flex; align-items: center; gap: .5rem; flex: none; }
 
-.relay-intro { margin: 0 0 1rem; font-size: .88rem; line-height: 1.55; }
-.relay-status { display: grid; grid-template-columns: max-content 1fr; gap: .35rem 1rem; margin: 0 0 1rem; padding: .75rem 1rem; border-radius: 10px; background: var(--surface); font-size: .88rem; }
+.relay-intro { margin: 0 0 18px; font-size: 14px; line-height: 1.65; }
+.relay-status { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px 16px; margin: 0 0 18px; padding: 16px; border-radius: 12px; background: var(--bg); font-size: 13px; }
 .relay-status dt { color: var(--muted); }
 .relay-status dd { margin: 0; overflow-wrap: anywhere; }
 .relay-status .ok { color: var(--ok); }
@@ -360,6 +448,7 @@ form[role="search"] { display: contents; }
 #open-update, #open-notify { position: relative; }
 #open-update.has-update::after, #open-notify.on:not(.unread)::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--bg); }
 #open-notify.on:not(.unread)::after { background: var(--ok); }
+#open-update.has-update::after { top: calc(50% - 12px); right: -8px; background: #f59e22; box-shadow: 0 0 0 2px var(--card); }
 #open-notify .nbadge {
 	position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px;
 	background: var(--err); color: #fff; font-size: .66rem; font-weight: 700; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px var(--bg);
@@ -420,8 +509,10 @@ dialog#bot-dialog { width: min(640px, 96vw); height: min(86dvh, 820px); }
 .bot-tg { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; font-size: .82rem; }
 .bot-tg code { padding: .2rem .45rem; border-radius: 6px; background: var(--surface); font-size: .95rem; letter-spacing: .08em; }
 .bot-log { flex: 1; min-height: 0; overflow: auto; padding: 1rem 1.1rem; display: flex; flex-direction: column; gap: .55rem; }
-.bot-msg { max-width: 88%; padding: .55rem .8rem; border-radius: 14px; font-size: .9rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bot-msg.user { align-self: flex-end; background: var(--accent-soft); color: var(--fg); border-bottom-right-radius: 4px; }
+.bot-msg { max-width: 88%; padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-msg.user { align-self: flex-end; background: #315bea; color: white; border-bottom-right-radius: 4px; }
+.bot-msg.user .src { color: #eef3ff; }
+.bot-settings { max-height: 70%; overflow: auto; }
 .bot-msg.assistant { align-self: flex-start; background: var(--surface); border-bottom-left-radius: 4px; }
 .bot-msg.assistant.live { opacity: .75; }
 .bot-msg .src { display: block; font-size: .68rem; color: var(--faint); margin-bottom: .1rem; }
@@ -437,7 +528,6 @@ dialog#bot-dialog { width: min(640px, 96vw); height: min(86dvh, 820px); }
 dialog#nodes-dialog { width: min(620px, 96vw); }
 .node-item { display: flex; gap: .8rem; align-items: flex-start; padding: .85rem .9rem; border: 1px solid var(--border); border-radius: 12px; margin-bottom: .6rem; }
 .node-item .node-icon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: var(--surface); color: var(--muted); }
-.node-item.online .node-icon { background: color-mix(in srgb, var(--accent-2) 14%, transparent); color: var(--accent-2); }
 .node-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .25rem; }
 .node-title { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-weight: 700; }
 .node-meta { font-size: .8rem; color: var(--muted); }
@@ -449,7 +539,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 .node-actions { display: flex; flex-direction: column; gap: .35rem; flex: none; }
 .node-actions button { min-height: 32px; font-size: .84rem; }
 .nodes-empty { padding: 1.25rem; text-align: center; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: 12px; font-size: .88rem; margin-bottom: .6rem; }
-.nodes-h { margin: 1.3rem 0 .5rem; font-size: .95rem; }
+.node-item.online .node-icon { background: var(--accent-soft); color: var(--accent); }
 .nodes-steps { margin: 0 0 .75rem; padding-left: 1.2rem; font-size: .86rem; line-height: 1.65; color: var(--muted); }
 .nodes-steps b { color: var(--fg); }
 .install-cmd { display: flex; gap: .5rem; align-items: stretch; }
@@ -480,50 +570,112 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 .badge.installed { border-color: var(--ok); color: var(--ok); }
 
 /* ---------- mobile ---------- */
-@media (max-width: 900px) {
-	.tb .lbl { display: none; }
-	.tb { width: 36px; padding: 0; }
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@media (max-width: 1240px) {
+	.u-reset { font-size: 11px; }
+	.u-meter { font-size: 12px; }
+}
+@media (max-width: 1100px) {
+	:root { --gutter: max(20px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+	.nav { gap: 16px; }
+	.usage-chip { padding: 16px; }
+	.u-meters { gap: 12px; }
+	.stat { padding-inline: 8px; }
+}
+@media (max-width: 1001px) {
+	#menu { position: relative; display: inline-flex; margin-left: -6px; }
+	#menu:has(~ .nav .has-update)::after { content: ""; position: absolute; top: 9px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: #f59e22; }
+	#open-update.has-update::after { top: calc(50% - 4px); right: 16px; }
+	.topbar-inner { min-height: 58px; gap: 8px; }
+	.nav { display: none; position: absolute; inset: 100% var(--gutter) auto; max-width: 300px; padding: 6px; background: var(--card); box-shadow: var(--shadow-lg); border-radius: 13px; border: 1px solid var(--border); }
+	.nav.expanded { display: flex; flex-direction: column; gap: 0; }
+	.nav button { justify-content: flex-start; gap: 12px; padding-inline: 16px; border-radius: 9px; min-height: 46px; }
+	.nav button.ghost[aria-current] { background: var(--accent-soft); }
+	.nav button[aria-current]::before { display: none; }
+	#usage-toggle { width: 100%; justify-content: space-between; color: var(--muted); padding: 0 14px; font-size: 13px; display: flex; }
+	#usage-toggle[aria-expanded=false] + .usage { display: none; }
+	#usage-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+	.usage { margin-top: 8px; grid-template-columns: 1fr; }
+	.usage-chip { display: flex; align-items: center; gap: 16px; }
+	.u-name { flex-wrap: wrap; width: 30%; gap: 4px; }
+	.u-acct { flex-basis: 100%; }
+	.u-meters { flex: 1; margin: 0; }
+	.toolbar { margin: 16px 0; }
+	.stats { width: 100%; order: 3; flex-wrap: wrap; }
+	.session-search { flex: 1; }
+	.hosts { gap: 12px; }
+}
+@media (max-width: 765px) {
+	.hosts { grid-template-columns: minmax(0,1fr); }
+	.brand { font-size: 19px; gap: 7px; }
+	.brand img { width: 29px; height: 29px; }
+	#refreshed { font-size: 0; gap: 0; margin-right: 6px; }
+	.card { padding: 16px 16px 12px; }
+	.actions .sq { width: 40px; min-height: 40px; }
+	.actions .join { min-height: 40px; }
+	.card .more { width: 40px; min-height: 40px; }
+	.meta-row button.model-btn { min-height: 32px; }
+	.popup button { min-height: 44px; }
+	.time svg.i:not(:first-child) { margin-left: 4px; }
 }
 @media (max-width: 640px) {
-	.usage { margin-left: 0; width: 100%; }
-	/* One row per account: a fixed name column (account under the provider), meters wrapping beside it. */
-	.usage-chip { flex: 1 1 100%; display: grid; grid-template-columns: 4.6rem 1fr; align-items: center; gap: .55rem; border-radius: 12px; }
-	.usage-chip .u-name { flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.2; }
-	.usage-chip .u-acct { max-width: 100%; }
-	.u-meters { display: flex; flex-wrap: wrap; gap: .25rem .7rem; }
-	.u-bar { width: 28px; }
-	:root { font-size: 15px; }
-	input, textarea, select { font-size: 16px; } /* no iOS zoom on focus */
-	button { min-height: 40px; }
-	.topbar { padding-inline: max(.75rem, env(safe-area-inset-left)); }
-	.topbar-inner { gap: .15rem; }
-	.brand { flex: 1 1 0; gap: .5rem; min-width: 0; overflow: hidden; }
-	#refreshed { font-size: 0; gap: 0; }
-	.tb { width: 34px; min-height: 36px; }
-	.top-divider { display: none; }
-	#open-new .lbl { display: none; }
-	#open-new { width: 38px; padding: 0; margin-left: .2rem; }
-	main { padding-inline: max(.75rem, env(safe-area-inset-left)); }
-	.hosts { grid-template-columns: 1fr; gap: .75rem; }
-	.card { padding: .95rem .95rem .95rem 1.1rem; }
-	.actions .sq { width: 42px; }
-	dialog.modal, dialog#doc-dialog, dialog#resume-dialog, dialog#notify-dialog, dialog#nodes-dialog, dialog#model-dialog, dialog#settings-dialog, dialog#bot-dialog {
+	:root { font-size: 15px; --gutter: max(14px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+	input, textarea, select, .session-search input, #db-filter { font-size: 16px; }
+	button { min-height: 42px; }
+	main { padding-top: 18px; }
+	.section-head { gap: 7px; margin-bottom: 14px; }
+	.section-title { font-size: 22px; gap: 6px; }
+	.section-head button { padding-inline: 11px; font-size: 13px; }
+	.tools { gap: 0; margin-right: -6px; }
+	.usage-chip { display: block; }
+	.u-name { width: 100%; flex-wrap: nowrap; gap: 8px; }
+	.u-acct { flex: 1; min-width: 0; }
+	.u-meters { margin-top: 10px; gap: 9px; }
+	.u-reset { font-size: 10px; }
+	.toolbar { margin: 12px 0; gap: 9px; }
+	.session-search input { height: 43px; }
+	.session-search kbd { display: none; }
+	.view-switch button { min-height: 35px; width: 38px; }
+	.stat { min-height: 38px; padding-inline: 7px; font-size: 13px; gap: 5px; }
+	.stat b { font-size: 12px; }
+	.stats { gap: 2px; }
+	.card-title { font-size: 16px; }
+	.actions { gap: 1px; }
+	.actions .time { gap: 4px; }
+	.actions .join { padding-inline: 11px; }
+	dialog.modal:not(#action-dialog), dialog#doc-dialog, dialog#resume-dialog, dialog#notify-dialog, dialog#nodes-dialog, dialog#model-dialog, dialog#settings-dialog, dialog#bot-dialog, dialog#planrev-dialog {
 		width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0;
 	}
-	.dlg-head { padding-top: max(.85rem, env(safe-area-inset-top)); }
-	.dlg-body { padding: 1rem; }
-	.dlg-body.notify-body { padding: 0; }
+	.dlg-head { padding: max(10px, env(safe-area-inset-top)) 12px 10px 16px; gap: 4px; }
+	.dlg-head h2 { font-size: 17px; }
+	.dlg-body { padding: 18px 16px; }
+	.dlg-body.notify-body, .dlg-body.bot-body { padding: 0; }
+	.dlg-foot { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); }
+	.dlg-foot .msg:empty { display: none; }
+	.node-item { display: grid; grid-template-columns: auto minmax(0,1fr); }
+	.node-actions { grid-column: 1/-1; flex-direction: row; flex-wrap: wrap; }
+	.node-actions button { flex: 1; min-height: 40px; }
+	.bot-state { max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.planrev-foot { max-height: 55dvh; overflow-y: auto; flex-wrap: nowrap !important; }
+	.planrev-foot > * { flex: none !important; }
 	.ns-row { flex-wrap: wrap; }
 	.ns-actions { width: 100%; }
 	.ns-actions button { flex: 1; min-height: 38px; }
 	.notify-list { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
 	#doc-body { padding: 1rem 1rem 2rem; font-size: 15px; }
-	.doc-layout { grid-template-columns: 1fr; }
+	.doc-layout { grid-template-columns: minmax(0,1fr); }
+	.doc-head .icon { min-width: 36px; }
+	.doc-head:has(~ .show-list) :is(#doc-meta,#doc-copy-path,#doc-download) { display: none; }
+	.doc-head #doc-back { padding-inline: 6px; }
+	.doc-head h2 svg.i { display: none; }
+	.doc-filters button { min-height: 38px; }
 	.doc-layout.show-list #doc-body, .doc-layout:not(.show-list) .doc-side { display: none; }
-	.doc-side { border-right: 0; background: transparent; }
-	.doc-head:has(+ .doc-layout:not(.show-list)) #doc-back { display: inline-flex; }
+	.doc-side { border-right: 0; }
+	.doc-head:has(~ .doc-layout:not(.show-list)) #doc-back { display: inline-flex; }
 	.doc-head #doc-meta { max-width: 100%; flex-basis: 100%; order: 4; }
-	form.grid { grid-template-columns: 1fr; }
+	form.grid { grid-template-columns: minmax(0,1fr); gap: 14px; }
 	.dlg-foot { flex-wrap: wrap; }
 	.dlg-foot .msg { flex-basis: 100%; }
 	.dlg-foot button { flex: 1; }
@@ -534,19 +686,58 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	.resume-item .side button { flex: 1; max-width: 50%; }
 	#toasts { left: 1rem; right: 1rem; align-items: center; }
 }
-@media (max-width: 400px) {
-	/* Too narrow for the wordmark next to seven icons: the logo stands for it. */
-	.brand h1 { display: none; }
-	.tb { width: 32px; }
-	.actions { gap: .3rem; }
-	.actions .grow { min-width: 0; padding-inline: .5rem; }
-	.actions .sq { width: 38px; }
+@media (max-width: 410px) {
+	.stat { padding-inline: 5px; gap: 4px; }
+	.stat .d, .stat svg.i { display: none; }
+	.u-meters { flex-wrap: wrap; }
+	.u-meter { flex-basis: 72px; }
+}
+@media (max-width: 369px) {
+	:root { --gutter: 10px; }
+	.tools button { width: 33px; }
+	#refreshed { display: none; }
+	.section-head button { padding-inline: 8px; gap: 4px; }
+	.actions .sq { width: 35px; }
+	.actions .join { padding-inline: 8px; }
+	.actions .join svg { display: none; }
+	.card { padding-inline: 12px; }
+	.card .pill { padding-inline: 6px; }
+	.card-top { gap: 5px; }
+	.doc-head #doc-title { font-size: 14px; }
+	.session-search input { padding-left: 34px; padding-right: 10px; }
+	.stat { font-size: 12px; padding-inline: 4px; }
+	.u-meter { flex-basis: 100%; display: flex; align-items: center; gap: 10px; }
+	.u-meter > :first-child { width: 60px; }
+	.u-pct { width: 32px; text-align: right; }
+	.u-bar { flex: 1; }
+	.u-reset { width: 90px; }
 }
 </style>
 </head>
 <body>
-<div id="banner"></div>
+<div id="banner" role="alert"></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+	<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
+	<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5"/></symbol>
+	<symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+	<symbol id="i-more" viewBox="0 0 24 24"><path stroke-width="3.2" d="M5 12h.1M12 12h.1M19 12h.1"/></symbol>
+	<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+	<symbol id="i-open" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+	<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></symbol>
+	<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+	<symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 14a9 9 0 1 1-11-11 7.5 7.5 0 0 0 11 11Z"/></symbol>
+	<symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2q0-5 8-5t8 5v2"/></symbol>
+	<symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M7 3.34l10 17.32M3.34 7l17.32 10M3.34 17 20.66 7M7 20.66 17 3.34"/></symbol>
+	<symbol id="i-console" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="5"/><path d="m6 8 4 4-4 4m7 0h5"/></symbol>
+	<symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+	<symbol id="i-game" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6ZM6 11h4M8 9v4m7-1h.1m2.9-2h.1"/></symbol>
+	<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0m-7 7v5M9 22h6"/></symbol>
+	<symbol id="i-bag" viewBox="0 0 24 24"><path d="M4 7h16l1 12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM8 10V6a4 4 0 1 1 8 0v4"/></symbol>
+	<symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V3H9m0 9v3m6-3v3M2 12v3m20-3v3"/></symbol>
+	<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 17V5l12-2v12M9 9l12-2"/><ellipse cx="6" cy="17.5" rx="3" ry="2.5"/><ellipse cx="18" cy="15.5" rx="3" ry="2.5"/></symbol>
+	<symbol id="i-watch" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="5"/><path d="m8 5 1-3h6l1 3M8 19l1 3h6l1-3M12 9v3l2 1"/></symbol>
+	<symbol id="i-keys" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+	<symbol id="i-box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M8 4l9 5"/></symbol>
 	<symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
 	<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
 	<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
@@ -577,38 +768,76 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 </svg>
 <header class="topbar">
 	<div class="topbar-inner">
-		<div class="brand">
-			<div class="logo" aria-hidden="true">o</div>
-			<h1>omp collab</h1>
-			<span id="refreshed"></span>
-		</div>
-		<div class="top-misc">
-			<button type="button" class="ghost tb" id="open-resume" title="세션 재개" aria-label="세션 재개"><svg class="i"><use href="#i-history"/></svg><span class="lbl">세션 재개</span></button>
-			<button type="button" class="ghost tb" id="open-bot" title="제어 봇" aria-label="제어 봇"><svg class="i"><use href="#i-message"/></svg><span class="lbl">봇</span></button>
-			<button type="button" class="ghost tb" id="open-nodes" title="원격 컴퓨터" aria-label="원격 컴퓨터"><svg class="i"><use href="#i-laptop"/></svg><span class="lbl">원격</span></button>
-			<button type="button" class="ghost tb" id="open-relay" title="릴레이 설정" aria-label="릴레이 설정"><svg class="i"><use href="#i-globe"/></svg><span class="lbl">릴레이</span></button>
-			<button type="button" class="ghost tb" id="open-notify" title="작업 알림" aria-label="작업 알림"><svg class="i"><use href="#i-bell"/></svg><span class="lbl">알림</span></button>
-			<button type="button" class="ghost tb" id="open-update" title="업데이트" aria-label="업데이트"><svg class="i"><use href="#i-refresh"/></svg><span class="lbl">업데이트</span></button>
-			<form method="post" action="/logout"><button type="submit" class="ghost tb" title="로그아웃" aria-label="로그아웃"><svg class="i"><use href="#i-logout"/></svg></button></form>
-			<span class="top-divider"></span>
-			<button type="button" class="primary" id="open-new" title="새 세션" aria-label="새 세션"><svg class="i"><use href="#i-plus"/></svg><span class="lbl">새 세션</span></button>
+		<button id="menu" class="ghost" aria-expanded="false" aria-controls="nav" aria-label="메뉴"><svg class="i"><use href="#i-menu"/></svg></button>
+		<div class="brand"><img width="34" height="34" alt="" src="/icon.svg">omp deck</div>
+		<nav id="nav" class="nav" aria-label="주 메뉴">
+			<button class="ghost" id="home" aria-current="page"><svg class="i"><use href="#i-grid"/></svg>대시보드</button>
+			<button class="ghost" id="open-nodes"><svg class="i"><use href="#i-laptop"/></svg>원격 컴퓨터</button>
+			<button class="ghost" id="open-bot"><svg class="i"><use href="#i-bot"/></svg>제어 봇</button>
+			<button class="ghost" id="open-relay"><svg class="i"><use href="#i-globe"/></svg>릴레이</button>
+			<button class="ghost" id="open-update"><svg class="i"><use href="#i-refresh"/></svg>업데이트</button>
+		</nav>
+		<div class="tools">
+			<span id="refreshed">연결 중</span>
+			<button class="ghost" id="open-notify" title="작업 알림" aria-label="작업 알림"><svg class="i"><use href="#i-bell"/></svg></button>
+			<button class="ghost" id="theme" aria-label="테마"><svg class="i"><use href="#i-monitor"/></svg></button>
+			<form method="post" action="/logout"><button type="submit" class="ghost" title="로그아웃" aria-label="로그아웃"><svg class="i"><use href="#i-logout"/></svg></button></form>
 		</div>
 	</div>
 </header>
 <main>
 	<div class="section-head">
-		<div class="section-title">세션 <span class="count" id="host-count"></span></div>
-		<div class="stats" id="stats"></div>
-		<div class="usage" id="usage" hidden></div>
+		<h1 class="section-title">세션 <span class="count" id="host-count"></span></h1>
+		<button type="button" id="open-resume" title="세션 재개" aria-label="세션 재개"><svg class="i"><use href="#i-history"/></svg>세션 재개</button>
+		<button type="button" class="primary" id="open-new"><svg class="i"><use href="#i-plus"/></svg>새 세션</button>
 	</div>
+	<section id="limits" aria-label="계정별 사용량" hidden>
+		<button id="usage-toggle" aria-expanded="false" aria-controls="usage">계정별 사용량<svg class="i"><use href="#i-chevron"/></svg></button>
+		<div class="usage" id="usage"></div>
+	</section>
+	<div class="toolbar">
+		<div class="stats" id="stats" role="group" aria-label="세션 필터"></div>
+		<label class="session-search">
+			<svg class="i"><use href="#i-search"/></svg>
+			<input type="search" id="search" placeholder="세션 검색" aria-label="세션, 폴더, 모델, 계정 검색" title="세션, 폴더, 모델, 계정 검색" aria-keyshortcuts="/" autocomplete="off" spellcheck="false">
+			<kbd>/</kbd>
+		</label>
+		<div class="view-switch" role="group" aria-label="표시 방식">
+			<button class="ghost" data-layout="grid" aria-label="카드 보기" title="카드 보기"><svg class="i"><use href="#i-grid"/></svg></button>
+			<button class="ghost" data-layout="list" aria-label="목록 보기" title="목록 보기"><svg class="i"><use href="#i-list"/></svg></button>
+		</div>
+	</div>
+	<div id="loading" class="empty" role="status"><span class="spinner"></span> 세션을 불러오는 중…</div>
 	<div class="hosts" id="rows"></div>
+	<div id="no-results" class="empty" hidden>
+		<svg class="i"><use href="#i-search"/></svg>
+		<p class="muted">조건에 맞는 세션이 없습니다.</p>
+		<button type="button" id="clear-search">필터 초기화</button>
+	</div>
 	<div id="empty" class="empty" hidden>
-		<div class="logo" aria-hidden="true">o</div>
+		<svg class="i"><use href="#i-console"/></svg>
 		<p class="muted">실행 중인 세션이 없습니다.</p>
 		<button type="button" class="primary" data-open="open-new"><svg class="i"><use href="#i-plus"/></svg>새 세션</button>
 		<button type="button" data-open="open-resume"><svg class="i"><use href="#i-history"/></svg>세션 재개</button>
 	</div>
 </main>
+
+<dialog id="action-dialog" class="modal">
+	<div class="dlg-head">
+		<h2 id="action-title"></h2>
+		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
+	</div>
+	<form method="dialog" id="action-form">
+		<div class="dlg-body">
+			<p id="action-message"></p>
+			<input id="action-value" aria-label="세션 제목" maxlength="80" autocomplete="off">
+		</div>
+		<div class="dlg-foot">
+			<button type="button" data-close>취소</button>
+			<button type="submit" id="action-ok" value="ok"></button>
+		</div>
+	</form>
+</dialog>
 
 <dialog id="new-dialog" class="modal">
 	<div class="dlg-head">
@@ -623,7 +852,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 			<div class="full field">
 				<label for="cwd-input">작업 디렉터리</label>
 				<div class="cwd-row">
-					<input id="cwd-input" name="cwd" list="dirs" required placeholder="/root/project" autocomplete="off" autocapitalize="off" spellcheck="false">
+					<input id="cwd-input" name="cwd" list="dirs" required placeholder="/root/project" aria-describedby="cwd-hint" autocomplete="off" autocapitalize="off" spellcheck="false">
 					<button type="button" id="cwd-browse" aria-expanded="false"><svg class="i"><use href="#i-folder"/></svg>찾아보기</button>
 				</div>
 				<small class="muted" id="cwd-hint">절대경로. 없는 디렉터리면 확인 후 새로 만듭니다.</small>
@@ -649,7 +878,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 			</label>
 			<div class="full acct-selects" id="new-accounts"></div>
 			<label class="full"><span>초기 프롬프트 <span class="muted">(선택)</span></span>
-				<textarea name="prompt" maxlength="4000"></textarea>
+				<textarea name="prompt" maxlength="4000" placeholder="세션을 시작할 때 보낼 첫 요청"></textarea>
 			</label>
 		</form>
 		<datalist id="dirs"></datalist>
@@ -667,7 +896,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="dlg-body">
-		<p class="muted relay-intro">지금 대화를 그대로 이어 가면서 다음 요청부터 바뀐 모델과 생각 수준을 씁니다. 진행 중인 응답은 원래 모델로 끝납니다.</p>
+		<p class="muted relay-intro">대화는 유지됩니다. 변경한 모델과 생각 수준은 다음 요청부터 적용됩니다.</p>
 		<form class="grid" id="model-form">
 			<label class="full"><span>모델</span><select name="model" id="chg-model"></select></label>
 			<label class="full"><span>생각 수준</span><select name="thinking" id="chg-thinking"></select></label>
@@ -688,31 +917,32 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	</div>
 	<div class="dlg-body">
 		<form class="grid" id="settings-form">
-			<label class="full"><span>플랜 모드</span><select id="set-plan">
-				<option value="false">끔</option>
-				<option value="true">켬 — 바로 고치지 않고 먼저 계획을 세워 승인받음</option>
-			</select><small class="muted" id="set-plan-note" hidden></small></label>
-			<label class="full"><span>빠른 모드</span><select id="set-fast">
-				<option value="false">끔</option>
-				<option value="true">켬 — Claude·Codex를 우선 처리로 더 빠르게 (사용량을 더 씀)</option>
-			</select><small class="muted">계정이나 모델이 우선 처리를 지원하지 않으면 보통 속도로 돌아갑니다.</small></label>
-			<label class="full"><span>도구 실행 승인</span><select id="set-approval">
+			<label class="full switch">플랜 모드
+				<input role="switch" type="checkbox" id="set-plan">
+				<small class="muted">작업 전에 계획을 세우고 승인을 기다립니다.</small>
+				<small class="muted" id="set-plan-note" hidden></small>
+			</label>
+			<label class="full switch">빠른 모드
+				<input role="switch" type="checkbox" id="set-fast">
+				<small class="muted">지원 모델에서 우선 처리합니다. 사용량이 늘어날 수 있습니다.</small>
+			</label>
+			<label class="full">도구 실행 승인<select id="set-approval">
 				<option value="yolo">모두 자동 실행</option>
-				<option value="write">파일 수정까지 자동, 명령 실행은 물어봄</option>
-				<option value="always-ask">읽기만 자동, 수정·실행은 물어봄</option>
-			</select><small class="muted">물어보는 동안 세션은 카드에 "입력 필요"로 표시되고, 접속해서 승인합니다.</small></label>
-			<label class="full"><span>자동 압축</span><select id="set-compaction">
-				<option value="true">켬 — 대화가 길어지면 요약해 이어 감</option>
-				<option value="false">끔</option>
-			</select></label>
-			<label class="full"><span>omp 업데이트 때 자동 재시작</span><select id="set-autorestart">
-				<option value="true">켬 — 쉬고 있을 때 새 버전으로 다시 시작</option>
-				<option value="false">끔 — 이 세션은 직접 다시 시작할 때까지 그대로</option>
-			</select></label>
-			<label class="full"><span>알림 (푸시·텔레그램)</span><select id="set-notify">
-				<option value="true">받기</option>
-				<option value="false">받지 않기</option>
-			</select></label>
+				<option value="write">명령 실행 전 승인</option>
+				<option value="always-ask">파일 수정·명령 실행 전 승인</option>
+			</select><small class="muted">카드에 ‘입력 필요’가 표시되면 세션에 접속해 승인하세요.</small></label>
+			<label class="full switch">자동 압축
+				<input role="switch" type="checkbox" id="set-compaction">
+				<small class="muted">대화가 길어지면 요약해서 이어갑니다.</small>
+			</label>
+			<label class="full switch">업데이트 후 자동 재시작
+				<input role="switch" type="checkbox" id="set-autorestart">
+				<small class="muted">세션이 쉬고 있을 때 새 버전을 적용합니다.</small>
+			</label>
+			<label class="full switch">세션 알림
+				<input role="switch" type="checkbox" id="set-notify">
+				<small class="muted">이 세션의 푸시·텔레그램 알림을 받습니다.</small>
+			</label>
 		</form>
 		<p class="muted relay-intro" id="settings-note" hidden></p>
 	</div>
@@ -741,7 +971,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="dlg-body">
-		<p class="muted relay-intro">이 서버가 collab 릴레이를 직접 운영합니다(my.omp.sh 미사용). 대시보드·릴레이·세션 화면이 모두 이 포트 하나로 서비스됩니다. nginx 같은 리버스 프록시가 이 포트로 넘겨 준다면 <b>외부 주소</b>만 입력하세요. 프록시 없이 이 서버가 직접 인증서를 받으려면 도메인·Cloudflare 항목을 채우고 발급하세요.</p>
+		<p class="muted relay-intro">리버스 프록시를 쓰면 <b>외부 주소</b>만 저장하세요. 서버에서 직접 HTTPS를 제공하려면 도메인과 Cloudflare 정보를 입력한 뒤 인증서를 발급하세요.</p>
 		<dl class="relay-status" id="relay-status"></dl>
 		<form class="grid" id="relay-form">
 			<label class="full"><span>외부 주소 <span class="muted">(리버스 프록시 사용 시)</span></span>
@@ -809,18 +1039,20 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="dlg-body">
-		<p class="muted relay-intro">Mac에 연결 프로그램을 설치하면 그 Mac의 omp 세션이 이 대시보드에 함께 나오고, 폰에서 Mac에 새 세션을 시작해 AI가 Mac 화면을 조작(컴퓨터 제어)하게 할 수 있습니다.</p>
+		<p class="muted relay-intro">연결된 Mac에서 세션을 시작하거나 화면 제어 작업을 요청할 수 있습니다.</p>
 		<div id="nodes-list"></div>
-		<h3 class="nodes-h">Mac에 연결하기</h3>
+		<details class="setup">
+		<summary>새 Mac 연결 방법과 설치 명령</summary>
 		<ol class="nodes-steps">
 			<li>Mac에서 <b>터미널</b>을 열고 아래 명령을 붙여 넣어 실행합니다. (bun · omp · tmux가 없으면 함께 설치)</li>
 			<li>잠시 뒤 위 목록에 Mac이 나타나면 <b>권한 요청</b>을 누르고, Mac의 시스템 설정 &gt; 개인정보 보호 및 보안에서 <b>화면 및 시스템 오디오 녹음</b>과 <b>손쉬운 사용</b>에 <b>bun</b>을 켭니다.</li>
 			<li>omp를 처음 쓰는 Mac이면 터미널에서 <code>omp</code>를 한 번 실행해 모델 로그인을 합니다.</li>
 			<li><b>+ 새 세션</b>에서 실행할 컴퓨터로 Mac을 고르면 됩니다.</li>
 		</ol>
-		<div class="install-cmd"><code id="nodes-install">불러오는 중…</code><button type="button" id="nodes-copy" title="복사"><svg class="i"><use href="#i-copy"/></svg></button></div>
+		<div class="install-cmd"><code id="nodes-install">불러오는 중…</code><button type="button" id="nodes-copy" title="복사" aria-label="설치 명령 복사"><svg class="i"><use href="#i-copy"/></svg></button></div>
 		<p class="nodes-note">Mac의 omp는 이 서버와 같은 버전으로 자동으로 맞춰지고(서버가 업데이트되면 따라감), 예전 버전으로 돌던 세션은 쉬고 있을 때 대화를 이어서 다시 시작됩니다. 연결 프로그램도 서버에서 바뀌면 스스로 새 버전으로 바뀝니다.</p>
 		<p class="nodes-note">명령에 연결 토큰이 들어 있습니다(대시보드 로그인 토큰과는 별개). 유출되었다면 토큰을 재발급하고 각 Mac에서 명령을 다시 실행하세요. 연결 프로그램은 Mac이 잠자기에 들어가지 않게 막고(화면은 평소처럼 꺼짐), 작업이 오면 화면을 깨웁니다. 화면이 잠겨 있으면 위 목록에 <b>화면 잠김</b>이 뜨고, Mac에서 화면 공유가 켜져 있으면 <b>잠금 해제</b>로 Mac 암호를 넣어 풀 수 있습니다(암호는 저장하지 않음). 뚜껑을 닫은 MacBook은 외부 모니터 없이는 잠듭니다.</p>
+		</details>
 	</div>
 	<div class="dlg-foot">
 		<span class="msg" id="nodes-error"></span>
@@ -933,6 +1165,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<input type="file" id="doc-upload-input" multiple hidden>
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
+	<div class="doc-upload-status" id="doc-upload-status" role="status" hidden></div>
 	<div class="doc-layout" id="doc-layout">
 		<aside class="doc-side">
 			<form role="search" onsubmit="return false"><input type="search" id="doc-filter" placeholder="파일 검색" autocomplete="off"></form>
@@ -942,14 +1175,13 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 				<button type="button" data-filter="markdown">문서</button>
 				<button type="button" data-filter="image">미디어</button>
 			</div>
-			<div class="doc-upload-status" id="doc-upload-status" hidden></div>
 			<div class="doc-list" id="doc-list"></div>
 		</aside>
 		<div class="dlg-body" id="doc-body"></div>
 	</div>
 </dialog>
 
-<div id="toasts"></div>
+<div id="toasts" role="status"></div>
 
 <script>
 "use strict";
@@ -969,7 +1201,8 @@ const state = {
 	modelUnavailable: {}, // account key -> model selectors its provider said it does not have
 	accountBlocked: {}, // account key -> { reason, until } while omp routes around it
 	accountsByCwd: {}, // project folder -> { provider: key } (the last choice there)
-	usageByEmail: {}, // account email -> its usage limits, for the account pickers
+	usageByEmail: {}, // provider/email -> usage limits for the account pickers
+	cardRevision: 0,
 	nodes: [], // remote computers (see /api/nodes)
 	serverOmpVersion: null,
 	installCommand: "",
@@ -1021,7 +1254,11 @@ async function api(path, opts = {}) {
 
 function toast(msg, isError = false) {
 	const t = el("div", { class: "toast" + (isError ? " error" : "") }, msg);
-	$("toasts").append(t);
+	const modal = document.activeElement?.closest("dialog[open]");
+	if (modal) {
+		t.setAttribute("role", "status");
+		modal.append(t);
+	} else $("toasts").append(t);
 	setTimeout(() => t.remove(), 3000);
 }
 
@@ -1039,12 +1276,19 @@ function relTime(ms) {
 	return `${Math.floor(s / 86400)}일 전`;
 }
 
+function displayTitle(name) {
+	return name.replace(/^[\uE000-\uF8FF\u{F0000}-\u{10FFFD}] /u, "");
+}
+
 function hostName(h) {
-	return h.sessionName ?? h.sessionId.slice(0, 8);
+	return displayTitle(h.sessionName ?? h.sessionId.slice(0, 8));
 }
 
 function updateRefreshed() {
-	$("refreshed").textContent = state.inFlight ? "갱신 중…" : state.lastOk ? `${relTime(state.lastOk)} 갱신` : "";
+	const status = $("refreshed");
+	const stale = status.classList.contains("stale");
+	status.textContent = stale ? "재연결 중" : state.lastOk ? "실시간" : "연결 중";
+	status.title = state.lastOk ? `${relTime(state.lastOk)} 갱신 · 3초마다 확인` : "서버 연결 중";
 	for (const cell of document.querySelectorAll("[data-started]")) {
 		cell.textContent = relTime(Number(cell.dataset.started));
 	}
@@ -1079,8 +1323,26 @@ async function copyLink(h) {
 	}
 }
 
+function askAction(label, message, { value, danger = false } = {}) {
+	const box = $("action-dialog");
+	const field = $("action-value");
+	$("action-title").textContent = label;
+	$("action-message").textContent = message;
+	$("action-ok").textContent = label;
+	$("action-ok").className = danger ? "destructive" : "primary";
+	field.hidden = value == null;
+	field.required = !field.hidden;
+	field.value = value ?? "";
+	box.returnValue = "";
+	box.showModal();
+	if (!field.hidden) { field.focus(); field.select(); }
+	return new Promise(resolve => box.addEventListener("close", () => {
+		resolve(box.returnValue === "ok" ? field.hidden ? true : field.value.trim() : false);
+	}, { once: true }));
+}
+
 async function stopHost(h) {
-	if (!confirm(`세션 ${hostName(h)} (pid ${h.pid})을 종료할까요?`)) return;
+	if (!await askAction("세션 종료", `${hostName(h)}\n진행 중인 작업이 중단되고 참가자의 연결이 끊깁니다.`, { danger: true })) return;
 	try {
 		await api(hostUrl(h, "stop"), { body: {} });
 		toast("종료 신호를 보냈습니다");
@@ -1093,12 +1355,12 @@ async function stopHost(h) {
 async function renameHost(h) {
 	// omp titles carry a generated card (`<icon> CODE: `); offer only the words, omp re-adds a card.
 	const current = (h.sessionName ?? "").replace(/^\S+ [A-Z0-9]{1,8}: /, "");
-	const title = prompt("새 세션 제목", current)?.trim();
+	const title = await askAction("제목 변경", "새 세션 제목을 입력하세요.", { value: current });
 	if (!title || title === current) return;
 	toast("제목을 바꾸는 중…");
 	try {
 		const res = await api(hostUrl(h, "rename"), { body: { title } });
-		toast(res.sessionName ? `제목을 바꿨습니다: ${res.sessionName}` : "제목 변경을 보냈습니다. 잠시 후 반영됩니다");
+		toast(res.sessionName ? `제목을 바꿨습니다: ${displayTitle(res.sessionName)}` : "제목 변경을 보냈습니다. 잠시 후 반영됩니다");
 		refresh();
 	} catch (err) {
 		toast(err.message, true);
@@ -1149,20 +1411,65 @@ function hostState(h) {
 	return h.busy || backgroundCount(h) ? "busy" : "idle";
 }
 
-function attachChip(attach) {
-	return el("button", { type: "button", class: "chip-copy", title: "클릭하여 복사", onclick: () => copyText(attach) },
-		icon("terminal"), el("span", { class: "t" }, attach), icon("copy"));
+// Translate the generated terminal font symbols into icons that work without Nerd Fonts.
+const projectIcons = new Map([
+	["󰖟", "globe"], ["󰢚", "game"], ["󰏌", "game"], ["󰍬", "mic"], ["󰄐", "bag"], ["󰚩", "bot"],
+	["󰍰", "music"], ["󰖉", "watch"], ["󰌌", "keys"], ["󰊗", "box"], ["󰓡", "code"], ["", "monitor"],
+]);
+
+let popup = null;
+function closePopup(restore = false) {
+	if (!popup) return;
+	const { button, panel } = popup;
+	popup = null;
+	panel.remove();
+	button.setAttribute("aria-expanded", "false");
+	if (restore) button.focus({ preventScroll: true });
+}
+
+function sessionMenu(button, h, attach) {
+	if (popup?.button === button) return closePopup(true);
+	closePopup();
+	const item = (name, label, fn, disabled = false) => el("button", {
+		class: name === "power" ? "ghost danger" : "ghost", disabled,
+		onclick: () => { closePopup(true); fn(); },
+	}, icon(name), label);
+	const panel = el("div", { class: "popup", role: "group", "aria-label": "세션 작업" },
+		el("small", {}, `${h.access === "view" ? "보기 전용" : "제어 가능"} · gen ${h.generation} · PID ${h.pid}`),
+		item("pencil", "제목 변경", () => renameHost(h), !h.restartable),
+		item("link", h.access === "view" ? "보기 링크 복사" : "제어 링크 복사", () => copyLink(h)),
+		item("dir", "폴더 경로 복사", () => copyText(h.cwd)),
+		attach && item("terminal", "tmux 명령 복사", () => copyText(attach)),
+		item("power", "세션 종료", () => stopHost(h)));
+	button.after(panel);
+	button.setAttribute("aria-expanded", "true");
+	popup = { button, panel };
+	panel.querySelector("button:enabled").focus({ preventScroll: true });
+	panel.scrollIntoView({ block: "nearest" });
 }
 
 function hostRow(h) {
-	// tmux names on another computer are no use here; that computer is shown instead.
 	const attach = h.tmux && !h.node ? `tmux attach -t ${h.tmux}` : null;
 	const isView = h.access === "view";
 	const model = h.model ? `${h.model.provider}/${h.model.id}` : "";
-	return el("article", { class: "card", "data-state": hostState(h), "data-sid": h.sessionId },
+	const name = hostName(h);
+	const parts = /^([A-Z0-9]{1,8}): (.+)$/.exec(name);
+	const project = parts?.[1] ?? baseName(h.cwd);
+	let hash = 0;
+	for (const char of h.cwd) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+	const hue = [216, 258, 164, 328, 27, 190, 278, 349][hash % 8];
+	return el("article", { class: "card", "data-state": hostState(h), "data-sid": h.sessionId, "data-instance": h.instanceId, "aria-label": name },
 		el("div", { class: "card-top" },
-			statusPill(h),
-			!h.relayConnected && el("span", { class: "pill bad" }, "릴레이 끊김"),
+			el("div", { class: "project", title: h.cwd },
+				el("span", { class: "project-art", style: `--h:${hue}` }, icon(projectIcons.get(String.fromCodePoint(h.sessionName?.codePointAt(0) ?? 0)) ?? "terminal")),
+				el("div", { class: "project-info" }, el("b", {}, project), el("small", {}, h.cwd))),
+			!h.relayConnected ? el("span", { class: "pill bad" }, "릴레이 끊김") : statusPill(h),
+			el("button", { class: "ghost more", title: "더보기", "aria-label": `${name} 더보기`, "aria-expanded": "false",
+				onclick: ev => sessionMenu(ev.currentTarget, h, attach) }, icon("more"))),
+		el("div", { class: "tags" },
+			h.node && el("span", { class: "badge node", title: "원격 컴퓨터" }, icon("laptop"), h.node.name),
+			isView && el("span", { class: "badge" }, "보기 전용"),
+			!h.relayConnected && statusPill(h),
 			h.inputRequired && el("span", { class: "pill warn" }, "입력 필요"),
 			h.stale && el("span", { class: "pill warn", title: "omp가 업데이트되었습니다. 쉬고 있을 때 새 버전으로 다시 시작됩니다" },
 				`업데이트 대기${h.runningVersion ? ` (${h.runningVersion})` : ""}`),
@@ -1170,37 +1477,23 @@ function hostRow(h) {
 			h.settings?.plan && el("span", { class: "pill", title: "플랜 모드: 먼저 계획을 세워 승인받습니다" }, "플랜 모드"),
 			h.settings?.fast && el("span", { class: "pill", title: "빠른 모드 (우선 처리)" }, "빠른 모드"),
 			h.settings && h.settings.approval !== "yolo" && el("span", { class: "pill", title: "도구 실행 전에 승인을 묻습니다" }, "승인 필요"),
-			h.prefs?.notify === false && el("span", { class: "pill", title: "이 세션의 알림을 받지 않습니다" }, "알림 끔"),
-			el("span", { class: "spacer" }),
-			h.node && el("span", { class: "badge node", title: "원격 컴퓨터에서 실행 중" }, icon("laptop"), h.node.name),
-			el("span", { class: "badge " + h.access }, isView ? "보기 전용" : "제어"),
-		),
-		el("div", { class: "title-row" },
-			el("div", { class: "card-title", title: hostName(h) }, hostName(h), el("span", { class: "gen" }, `gen ${h.generation}`)),
-			el("button", { type: "button", class: "ghost rename", title: h.restartable ? "제목 바꾸기" : "tmux 밖에서 실행 중이라 바꿀 수 없습니다",
-				disabled: !h.restartable, "aria-label": "제목 바꾸기", onclick: () => renameHost(h) }, icon("pencil")),
-		),
+			h.prefs?.notify === false && el("span", { class: "pill", title: "이 세션의 알림을 받지 않습니다" }, "알림 끔")),
+		el("h2", { class: "card-title", title: name }, parts?.[2] ?? name),
 		el("div", { class: "meta" },
-			el("div", { class: "meta-row", title: "디렉터리" }, icon("dir"), el("span", { class: "v mono", title: h.cwd }, h.cwd)),
 			model && el("div", { class: "meta-row", title: model }, icon("cpu"), modelButton(h, model)),
-			accountRow(h),
-			el("div", { class: "meta-row" }, icon("clock"),
-				el("span", { class: "v" },
-					el("span", { title: new Date(h.startedAt).toLocaleString("ko-KR"), "data-started": String(h.startedAt) }, relTime(h.startedAt)),
-					el("span", { class: "sep" }, "  ·  "), `참가자 ${h.participants}명`)),
-		),
-		attach && attachChip(attach),
+			accountRow(h)),
 		h.planReview && el("div", { class: "plan-alert" },
 			el("span", { title: h.planReview.title }, `플랜 검토: ${h.planReview.title || "새 플랜"}`),
 			el("button", { type: "button", class: "primary", onclick: () => openPlanReview(h) }, "검토하기"),
 		),
 		el("div", { class: "actions" },
-			el("button", { class: "primary grow", disabled: isView, onclick: () => openHost(h, "control") }, icon("play"), "접속"),
-			el("button", { class: "grow", onclick: () => openHost(h, "view") }, icon("eye"), "보기"),
-			el("button", { class: "sq", title: "파일", "aria-label": "파일", onclick: () => openDocs(h) }, icon("folder")),
-			el("button", { class: "sq", title: "세션 설정", "aria-label": "세션 설정", onclick: () => openSettings(h) }, icon("sliders")),
-			el("button", { class: "sq", title: "링크 복사", "aria-label": "링크 복사", onclick: () => copyLink(h) }, icon("link")),
-			el("button", { class: "sq danger", title: "세션 종료", "aria-label": "세션 종료", onclick: () => stopHost(h) }, icon("power")),
+			el("div", { class: "time" }, icon("clock"),
+				el("span", { title: `시작: ${new Date(h.startedAt).toLocaleString("ko-KR")}`, "data-started": String(h.startedAt) }, relTime(h.startedAt)),
+				icon("users"), el("span", { title: `참가자 ${h.participants}명`, "aria-label": `참가자 ${h.participants}명` }, h.participants)),
+			el("button", { class: "ghost sq", title: "파일", "aria-label": "파일", onclick: () => openDocs(h) }, icon("folder")),
+			el("button", { class: "ghost sq", title: "세션 설정", "aria-label": "세션 설정", onclick: () => openSettings(h) }, icon("sliders")),
+			!isView && el("button", { class: "ghost sq", title: "보기 전용으로 열기", "aria-label": "보기", onclick: () => openHost(h, "view") }, icon("eye")),
+			el("button", { class: "join", onclick: () => openHost(h, isView ? "view" : "control") }, isView ? "보기" : "접속", icon("open")),
 		),
 	);
 }
@@ -1216,26 +1509,93 @@ function pendingRow(name, p) {
 			p.node && el("span", { class: "badge node" }, icon("laptop"), p.node),
 		),
 		el("div", { class: "meta" }, el("div", { class: "meta-row" }, icon("dir"), el("span", { class: "v mono", title: p.cwd }, p.cwd))),
-		!p.node && attachChip(attach),
+		!p.node && el("button", { onclick: () => copyText(attach) }, icon("terminal"), "tmux 명령 복사"),
 		p.expired && el("div", { class: "actions" },
 			el("button", { onclick: () => { state.pending.delete(name); render(); } }, "닫기")),
 	);
 }
 
-function renderStats() {
-	const hosts = state.hosts;
-	if (!state.loaded || !hosts.length) return $("stats").replaceChildren();
-	const stat = (cls, label, n) => el("span", { class: "stat " + cls }, el("span", { class: "d" }), label, el("b", {}, String(n)));
-	const busy = hosts.filter(h => h.busy === true || backgroundCount(h) > 0).length;
-	const attention = hosts.filter(h => h.inputRequired || h.planReview).length;
-	const offline = hosts.filter(h => !h.relayConnected).length;
-	$("stats").replaceChildren(...[
-		stat("ok", "작업 중", busy),
-		stat("", "대기", hosts.length - busy),
-		attention > 0 && stat("warn", "확인 필요", attention),
-		offline > 0 && stat("warn", "릴레이 끊김", offline),
-	].filter(Boolean));
+const filters = [
+	["all", "전체", () => true],
+	["busy", "작업 중", h => h.busy || backgroundCount(h)],
+	["idle", "대기", h => h.busy === false && !backgroundCount(h) && !h.inputRequired && !h.planReview],
+	["attention", "확인 필요", h => h.inputRequired || h.planReview],
+	["error", "연결 끊김", h => !h.relayConnected],
+	["remote", "원격", h => h.node],
+];
+let selectedFilter = filters[0];
+for (const filter of filters) {
+	const [key, label] = filter;
+	$("stats").append(el("button", { class: `stat ${key}`, onclick: () => { selectedFilter = filter; filterSessions(); } },
+		key === "remote" ? icon("laptop") : key !== "all" && el("span", { class: "d" }), label, el("b")));
 }
+
+function filterSessions() {
+	const query = $("search").value.trim().toLowerCase();
+	const matches = state.hosts.filter(h => {
+		if (!query) return true;
+		const selector = h.model && `${h.model.provider}/${h.model.id}`;
+		return [hostName(h), h.cwd, h.sessionId, h.node?.name, selector, state.models.find(m => m.selector === selector)?.name,
+			...Object.values(h.accounts ?? {})].some(v => v?.toLowerCase().includes(query));
+	});
+	for (const [i, button] of [...$("stats").children].entries()) {
+		const count = matches.filter(filters[i][2]).length;
+		button.hidden = !count && i >= 4 && selectedFilter !== filters[i];
+		button.setAttribute("aria-pressed", String(filters[i] === selectedFilter));
+		button.lastElementChild.textContent = count;
+	}
+	const visible = new Set(matches.filter(selectedFilter[2]).map(h => h.instanceId));
+	for (const card of $("rows").children) card.hidden = !!card.dataset.instance && !visible.has(card.dataset.instance);
+	$("no-results").hidden = !state.loaded || !!visible.size || !!state.pending.size || (!state.hosts.length && !query && selectedFilter === filters[0]);
+	$("empty").hidden = !state.loaded || !!state.hosts.length || !!state.pending.size || !$("no-results").hidden;
+}
+
+function resetFilters() {
+	selectedFilter = filters[0];
+	$("search").value = "";
+	filterSessions();
+}
+$("search").oninput = filterSessions;
+$("clear-search").onclick = () => { resetFilters(); $("search").focus(); };
+$("home").onclick = () => { resetFilters(); window.scrollTo(0, 0); };
+function applyLayout(layout) {
+	$("rows").classList.toggle("list", layout === "list");
+	for (const btn of document.querySelectorAll("[data-layout]")) btn.setAttribute("aria-pressed", String(btn.dataset.layout === layout));
+}
+applyLayout(localStorage.getItem("deck.layout") || "grid");
+for (const btn of document.querySelectorAll("[data-layout]")) btn.onclick = () => {
+	localStorage.setItem("deck.layout", btn.dataset.layout);
+	applyLayout(btn.dataset.layout);
+};
+
+function toggleNav(open) {
+	$("menu").setAttribute("aria-expanded", String(open));
+	$("nav").classList.toggle("expanded", open);
+}
+$("menu").onclick = () => toggleNav(!$("nav").classList.contains("expanded"));
+$("usage-toggle").onclick = ev => {
+	const b = ev.currentTarget;
+	b.setAttribute("aria-expanded", String(b.getAttribute("aria-expanded") !== "true"));
+};
+document.addEventListener("click", ev => {
+	if (!ev.target.closest("#menu")) toggleNav(false);
+	if (popup && !popup.button.contains(ev.target) && !popup.panel.contains(ev.target)) closePopup();
+});
+document.addEventListener("focusin", ev => {
+	if (popup && ev.target !== popup.button && !popup.panel.contains(ev.target)) closePopup();
+	if (!ev.target.closest("#nav,#menu")) toggleNav(false);
+});
+document.addEventListener("keydown", ev => {
+	if (ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+	if (ev.key === "Escape") {
+		if (popup) closePopup(true);
+		else if ($("nav").classList.contains("expanded")) { toggleNav(false); $("menu").focus(); }
+		else if (ev.target === $("search")) { resetFilters(); $("search").blur(); }
+	} else if (ev.key === "/" && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.target.matches("input,textarea,select")) {
+		ev.preventDefault();
+		$("search").focus();
+	}
+});
 
 /** Waiting on the user first (a question, a plan to approve), then working, then the rest; newest activity first in each. */
 function sortHosts(hosts) {
@@ -1254,14 +1614,36 @@ function render() {
 	const signature = JSON.stringify([state.loaded, state.hosts, [...state.pending]]);
 	if (signature !== state.renderedSignature) {
 		state.renderedSignature = signature;
-		const rows = [
-			...[...state.pending].map(([name, p]) => pendingRow(name, p)),
-			...sortHosts(state.hosts).map(hostRow),
-		];
-		$("rows").replaceChildren(...rows);
-		$("empty").hidden = !state.loaded || rows.length > 0;
+		const rows = $("rows");
+		const existing = new Map([...rows.children].map(card => [card.dataset.instance, card]));
+		const next = [...state.pending].map(([name, p]) => pendingRow(name, p));
+		for (const h of sortHosts(state.hosts)) {
+			const old = existing.get(h.instanceId);
+			const key = JSON.stringify(h);
+			if (old && old.hostKey === key && old.revision === state.cardRevision) next.push(old);
+			else {
+				const card = hostRow(h);
+				card.hostKey = key;
+				card.revision = state.cardRevision;
+				next.push(card);
+			}
+		}
+		const focused = document.activeElement;
+		const instance = focused?.closest(".card")?.dataset.instance;
+		const keep = new Set(next);
+		for (const card of [...rows.children]) if (!keep.has(card)) card.remove();
+		next.forEach((card, i) => {
+			if (rows.children[i] !== card) rows.insertBefore(card, rows.children[i] ?? null);
+		});
+		if (popup && !popup.button.isConnected) closePopup();
+		if (instance && document.activeElement !== focused) {
+			const card = next.find(c => c.dataset.instance === instance);
+			const target = focused.isConnected ? focused : [...(card?.querySelectorAll("button") ?? [])].find(b => b.title === focused.title && b.className === focused.className);
+			(target ?? card?.querySelector(".more"))?.focus({ preventScroll: true });
+		}
+		$("loading").hidden = state.loaded;
 		$("host-count").textContent = state.loaded ? String(state.hosts.length) : "";
-		renderStats();
+		filterSessions();
 		if (notifyDialog.open) renderNotifList();
 	}
 	updateDirList();
@@ -1299,22 +1681,16 @@ function shortUntil(ms) {
 	return h % 24 ? `${Math.floor(h / 24)}일 ${h % 24}시간` : `${Math.floor(h / 24)}일`;
 }
 
-/** Whether a later limit of the same account resets at (about) the same time, which then shows it once. */
-function sameResetAhead(limits, i) {
-	const at = limits[i].resetsAt;
-	return !!at && limits.slice(i + 1).some(l => l.resetsAt && Math.abs(l.resetsAt - at) < 3_600_000);
-}
-
-function usageMeter(l, showReset = true) {
+function usageMeter(l) {
 	const pct = Math.round(l.used * 100);
 	const level = l.status !== "ok" || pct >= 90 ? "bad" : pct >= 70 ? "warn" : "";
 	const left = l.resetsAt ? l.resetsAt - Date.now() : null;
 	const reset = left !== null ? ` · ${untilText(left)} 후 초기화` : "";
 	return el("span", { class: "u-meter " + level, title: `${l.label} 한도 ${pct}% 사용${reset}` },
 		el("span", {}, l.label),
-		el("span", { class: "u-bar" }, el("i", { style: `width:${Math.min(100, Math.max(pct, 2))}%` })),
 		el("span", { class: "u-pct" }, `${pct}%`),
-		showReset && left !== null && el("span", { class: "u-reset" }, `${shortUntil(left)} 남음`));
+		el("span", { class: "u-bar" }, el("i", { style: `width:${Math.min(100, Math.max(pct, 0))}%` })),
+		left !== null && el("span", { class: "u-reset" }, `${shortUntil(left)} 남음`));
 }
 
 async function loadUsage() {
@@ -1322,17 +1698,15 @@ async function loadUsage() {
 	const box = $("usage");
 	try {
 		const { providers } = await api("/api/usage");
-		state.usageByEmail = Object.fromEntries(providers.filter(p => p.account).map(p => [p.account, p.limits]));
-		// Several accounts of one provider: tell their chips apart by the account name.
-		const dup = name => providers.filter(p => p.name === name).length > 1;
+		state.usageByEmail = Object.fromEntries(providers.filter(p => p.account).map(p => [`${p.provider}/${p.account}`, p.limits]));
 		box.replaceChildren(...providers.map(p =>
-			el("span", { class: "usage-chip", title: [p.name, p.account, p.plan && `플랜 ${p.plan}`].filter(Boolean).join(" · ") },
-				el("span", { class: "u-name" }, p.name,
-					dup(p.name) && p.account && el("span", { class: "u-acct", title: p.account }, p.account.split("@")[0])),
-				el("span", { class: "u-meters" }, ...p.limits.map((l, i) => usageMeter(l, !sameResetAhead(p.limits, i)))))));
-		box.hidden = !providers.length;
+			el("div", { class: `usage-chip ${p.provider}`, title: [p.name, p.account, p.plan && `플랜 ${p.plan}`].filter(Boolean).join(" · ") },
+				el("div", { class: "u-name" }, icon(p.provider === "anthropic" ? "spark" : "console"), p.name,
+					p.account && el("span", { class: "u-acct" }, p.account)),
+				el("div", { class: "u-meters" }, ...p.limits.map(usageMeter)))));
+		$("limits").hidden = !providers.length;
 	} catch {
-		box.hidden = true; // usage is optional; the dashboard works without it
+		$("limits").hidden = true;
 	}
 }
 
@@ -1384,7 +1758,7 @@ $("new-session").addEventListener("submit", async ev => {
 			res = await api("/api/sessions", { body });
 		} catch (err) {
 			if (err.code !== "cwd_missing") throw err;
-			if (!confirm(`작업 디렉터리가 없습니다.\n${err.data.cwd}\n\n새로 만들고 세션을 시작할까요?`)) {
+			if (!await askAction("폴더 만들고 시작", `아래 폴더가 없습니다. 새로 만들어 세션을 시작할까요?\n${err.data.cwd}`)) {
 				$("form-error").textContent = "디렉터리를 만들지 않았습니다";
 				return;
 			}
@@ -1484,7 +1858,7 @@ async function pairTelegram() {
 }
 
 async function unlinkTelegram() {
-	if (!confirm("텔레그램 연결을 모두 끊을까요? 알림도 더 이상 가지 않습니다.")) return;
+	if (!await askAction("텔레그램 연결 해제", "모든 채팅의 연결이 끊기고 텔레그램 알림이 중단됩니다.", { danger: true })) return;
 	await api("/api/bot/unlink", { body: {} }).catch(err => toast(err.message, true));
 	await pollBot();
 }
@@ -1732,7 +2106,7 @@ async function lockRemote(n, btn) {
 }
 
 async function forgetRemote(n) {
-	if (!confirm(`${n.name}을(를) 목록에서 지울까요? 다시 연결되면 자동으로 다시 나타납니다.`)) return;
+	if (!await askAction("목록에서 삭제", `${n.name}\n이 컴퓨터가 다시 연결되면 목록에 자동으로 나타납니다.`, { danger: true })) return;
 	try {
 		await api(`/api/nodes/${n.id}/forget`, { body: {} });
 		await loadNodes();
@@ -1749,7 +2123,7 @@ $("open-nodes").addEventListener("click", () => {
 });
 $("nodes-copy").addEventListener("click", () => state.installCommand && copyText(state.installCommand));
 $("nodes-rotate").addEventListener("click", async () => {
-	if (!confirm("토큰을 재발급하면 연결된 컴퓨터가 모두 끊깁니다. 각 Mac에서 새 설치 명령을 다시 실행해야 합니다. 계속할까요?")) return;
+	if (!await askAction("토큰 재발급", "연결된 컴퓨터가 모두 끊깁니다. 각 Mac에서 새 설치 명령을 다시 실행해야 합니다.", { danger: true })) return;
 	try {
 		state.installCommand = (await api("/api/nodes/rotate-token", { body: {} })).installCommand;
 		renderNodes();
@@ -1894,7 +2268,7 @@ function modelButton(h, model) {
 }
 
 async function restartForControl(h) {
-	if (!confirm(`"${hostName(h)}" 세션은 대시보드 연결 기능 없이 시작되어 여기서 모델·계정을 바꿀 수 없습니다.\n다시 시작할까요? 대화는 그대로 이어지고, 작업 중이면 끝난 뒤에 할 수 있습니다.`)) return;
+	if (!await askAction("세션 재시작", `${hostName(h)}\n모델·계정을 바꾸려면 먼저 세션을 다시 시작해야 합니다. 대화는 유지됩니다.`)) return;
 	try {
 		await api(hostUrl(h, "restart"), { body: {} });
 		toast(`다시 시작했습니다: ${hostName(h)}`);
@@ -1933,8 +2307,8 @@ function choosableProviders() {
 	return Object.keys(counts).filter(p => counts[p] > 1);
 }
 
-function accountUsageText(email) {
-	const limits = state.usageByEmail[email];
+function accountUsageText(provider, email) {
+	const limits = state.usageByEmail[`${provider}/${email}`];
 	if (!limits?.length) return "";
 	const top = limits.reduce((a, b) => (b.used > a.used ? b : a));
 	return ` — ${top.label} ${Math.round(top.used * 100)}% 사용`;
@@ -1952,12 +2326,12 @@ function renderAccountSelects(box, choice, { disabledReason = null, note = null,
 			...state.accounts.filter(a => a.provider === provider).map(a => {
 				const b = state.accountBlocked[a.key];
 				return el("option", { value: a.key, "data-blocked": b ? "1" : null },
-					`${a.email}${b ? ` — 사용 불가: ${b.reason} (${blockUntilText(b.until)}까지)` : accountUsageText(a.email)}${active[provider] === a.key ? " · 지금 사용 중" : ""}`);
+					`${a.email}${b ? ` — 사용 불가: ${b.reason} (${blockUntilText(b.until)}까지)` : accountUsageText(provider, a.email)}${active[provider] === a.key ? " · 지금 사용 중" : ""}`);
 			}));
 		sel.value = choice[provider] ?? "";
 		sel.dataset.initial = sel.value;
 		const hint = disabledReason ?? note;
-		return el("label", {}, el("span", {}, `${PROVIDER_NAMES[provider] ?? provider} 계정`), sel,
+		return el("label", { "data-account": provider }, el("span", {}, `${PROVIDER_NAMES[provider] ?? provider} 계정`), sel,
 			hint && el("small", { class: "muted" }, hint));
 	}));
 }
@@ -1974,6 +2348,20 @@ function blockUntilText(ms) {
 function syncModelAccess(modelSel, box) {
 	const lacks = (key, selector) => !!key && !!selector && (state.modelUnavailable[key] ?? []).includes(selector);
 	const choice = readAccountSelects(box);
+	const provider = modelSel.value.split("/")[0];
+	const single = state.accounts.filter(a => a.provider === provider);
+	box.querySelector(".account-info")?.remove();
+	if (single.length === 1) {
+		box.prepend(el("div", { class: "account-info current" },
+			el("b", {}, `${PROVIDER_NAMES[provider] ?? provider} 계정`), single[0].email));
+	}
+	for (const label of box.querySelectorAll("[data-account]")) {
+		const key = label.dataset.account;
+		const other = !!single.length && key !== provider;
+		label.classList.toggle("current", key === provider);
+		label.classList.toggle("other", other);
+		label.firstElementChild.textContent = `${PROVIDER_NAMES[key] ?? key} 계정${other ? " · 다른 모델용" : ""}`;
+	}
 	const mark = (o, blocked, note, selected) => {
 		o.dataset.name ??= o.textContent;
 		o.textContent = blocked ? `${o.dataset.name} — ${note}` : o.dataset.name;
@@ -2010,12 +2398,16 @@ function renderNewAccounts() {
 	syncModelAccess($("new-model"), box);
 }
 
-/** Card row naming the account a session runs on, where there is a choice to make. */
+/** Show the reported identity even for providers with only one login. */
 function accountRow(h) {
 	if (!h.model) return null;
 	const provider = h.model.provider;
-	if (!choosableProviders().includes(provider)) return null;
 	const key = h.accounts?.[provider];
+	if (!choosableProviders().includes(provider)) {
+		if (!key?.startsWith("email:")) return null;
+		return el("div", { class: "meta-row", title: "현재 사용 계정" }, icon("person"),
+			el("span", { class: "v" }, key.slice(6).split("|")[0]));
+	}
 	const email = state.accounts.find(a => a.key === key)?.email ?? (key ? key.replace(/^email:|\|org:.*$/g, "")
 		: h.accountControl ? "다음 요청 때 정해짐" : "알 수 없음 (바꾸면 확인됨)");
 	const pinnedKey = h.accountChoice?.[provider];
@@ -2025,7 +2417,7 @@ function accountRow(h) {
 	const pinnedName = pinnedKey?.replace(/^email:|\|org:.*$/g, "");
 	return el("div", { class: "meta-row", title: blocked ? `고른 계정 ${pinnedName}: ${blocked.reason} (${blockUntilText(blocked.until)}까지 다른 계정 사용)`
 		: pinned ? "고른 계정 (한도에 걸리면 omp가 잠시 다른 계정을 씀)" : "자동: omp가 사용량을 보고 고른 계정" },
-		icon("users"),
+		icon("person"),
 		el("button", { type: "button", class: "model-btn", disabled: !h.accountControl && !h.restartable,
 			title: h.accountControl ? "계정 바꾸기" : "계정 바꾸기 (세션이 한 번 다시 시작됩니다)",
 			onclick: () => openModelDialog(h) },
@@ -2042,8 +2434,13 @@ async function loadAccounts() {
 		state.modelUnavailable = r.modelUnavailable ?? {};
 		state.accountBlocked = r.blocked ?? {};
 		if (!$("new-dialog").open) renderNewAccounts(); // never reset picks being made
-		state.renderedSignature = null; // cards show the account row only with a choice
-		render();
+		const revision = JSON.stringify([r.accounts, r.blocked]);
+		if (state.accountRevision !== revision) {
+			state.accountRevision = revision;
+			state.cardRevision++;
+			state.renderedSignature = null;
+			render();
+		}
 	} catch {}
 }
 
@@ -2109,7 +2506,10 @@ function sessionSettings(h) {
 function openSettings(h) {
 	settingsEdit.host = h;
 	settingsEdit.initial = sessionSettings(h);
-	for (const [key, id] of Object.entries(SETTING_FIELDS)) $(id).value = String(settingsEdit.initial[key]);
+	for (const [key, id] of Object.entries(SETTING_FIELDS)) {
+		if (key === "approval") $(id).value = settingsEdit.initial[key];
+		else $(id).checked = settingsEdit.initial[key];
+	}
 	$("settings-title").textContent = `세션 설정 — ${hostName(h)}`;
 	$("settings-error").textContent = "";
 	const live = !!h.settings;
@@ -2131,8 +2531,7 @@ $("settings-form").addEventListener("submit", async ev => {
 	const h = settingsEdit.host;
 	const body = {};
 	for (const [key, id] of Object.entries(SETTING_FIELDS)) {
-		const v = $(id).value;
-		const value = key === "approval" ? v : v === "true";
+		const value = key === "approval" ? $(id).value : $(id).checked;
 		if (value !== settingsEdit.initial[key] && !$(id).disabled) body[key] = value;
 	}
 	if (!Object.keys(body).length) return settingsDialog.close();
@@ -2173,7 +2572,7 @@ $("open-new").addEventListener("click", () => {
 	closePicker();
 	dialog.showModal();
 	renderNewAccounts();
-	$("new-session").elements.cwd.focus();
+	if (!matchMedia("(pointer: coarse)").matches) $("cwd-input").focus();
 });
 $("cwd-input").addEventListener("change", renderNewAccounts);
 for (const b of document.querySelectorAll("[data-close]")) {
@@ -2185,6 +2584,15 @@ for (const b of document.querySelectorAll("[data-open]")) {
 
 // Click on the backdrop (outside the dialog box) closes it.
 for (const d of document.querySelectorAll("dialog.modal")) {
+	const heading = d.querySelector("h2");
+	heading.id ||= `${d.id}-title`;
+	d.setAttribute("aria-labelledby", heading.id);
+	const glyph = { new: "plus", resume: "history", nodes: "laptop", bot: "bot", relay: "globe", update: "refresh", notify: "bell" }[d.id.split("-")[0]];
+	if (glyph) heading.prepend(icon(glyph));
+	for (const msg of d.querySelectorAll(".msg, [id$='-error']")) msg.setAttribute("role", "alert");
+	for (const input of d.querySelectorAll("input[type=search],textarea[placeholder]")) {
+		if (!input.labels?.length) input.setAttribute("aria-label", input.placeholder);
+	}
 	d.addEventListener("click", ev => {
 		if (ev.target !== d) return;
 		const r = d.getBoundingClientRect();
@@ -2216,7 +2624,7 @@ function renderRecent() {
 			: null;
 	$("resume-list").replaceChildren(el("div", { class: "resume-list" }, ...rows.map(s => el("div", { class: "resume-item" },
 		el("div", { class: "info" },
-			el("div", { class: "title", title: s.title ?? "" }, s.title ?? "(제목 없음)", el("span", { class: "gen" }, s.id.slice(0, 8))),
+			el("div", { class: "title", title: displayTitle(s.title ?? "") }, displayTitle(s.title ?? "(제목 없음)"), el("span", { class: "gen" }, s.id.slice(0, 8))),
 			el("div", { class: "sub" },
 				el("span", { class: "mono", title: s.cwd }, s.cwd),
 				el("span", { title: new Date(s.mtime).toLocaleString("ko-KR") }, ` · ${relTime(s.mtime)} · ${formatSize(s.size)}`)),
@@ -2241,8 +2649,8 @@ async function loadRecent() {
 }
 
 async function resumeSession(s) {
-	const label = s.title ?? s.id.slice(0, 8);
-	if (s.state === "maybe" && !confirm(`"${label}" 세션은 같은 디렉터리의 omp가 아직 쓰고 있을 수 있습니다. 두 곳에서 동시에 쓰면 세션 기록이 꼬일 수 있습니다. 그래도 재개할까요?`)) return;
+	const label = displayTitle(s.title ?? s.id.slice(0, 8));
+	if (s.state === "maybe" && !await askAction("그래도 재개", `${label}\n같은 폴더에서 아직 사용 중일 수 있습니다. 동시에 실행하면 세션 기록이 손상될 수 있습니다.`, { danger: true })) return;
 	$("resume-error").textContent = "";
 	try {
 		const res = await api("/api/sessions/resume", { body: { id: s.id, force: s.state === "maybe" } });
@@ -2429,7 +2837,7 @@ function notifRow(n) {
 			el("span", { class: "ni-top" },
 				el("span", { class: "ni-kind" }, kind.label),
 				el("span", { class: "ni-time", title: new Date(n.ts).toLocaleString("ko-KR"), "data-started": String(n.ts) }, relTime(n.ts))),
-			el("span", { class: "ni-name" }, h ? hostName(h) : n.name || n.title),
+			el("span", { class: "ni-name" }, h ? hostName(h) : displayTitle(n.name || n.title || "")),
 			el("span", { class: "ni-body" }, n.body),
 			(tag || n.cwd) && el("span", { class: "ni-foot" }, tag, n.cwd && el("span", { class: "mono" }, n.cwd)),
 		),
@@ -2472,6 +2880,7 @@ function openNotificationItem(n) {
 }
 
 function flashCard(h) {
+	resetFilters();
 	const card = document.querySelector(`.card[data-sid="${CSS.escape(h.sessionId)}"]`);
 	if (!card) return;
 	card.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2541,7 +2950,7 @@ $("open-notify").addEventListener("click", () => {
 	loadNotifications().catch(err => setNotifyMessage("notify-error", err.message));
 });
 $("notify-clear").addEventListener("click", async () => {
-	if (!confirm("알림 기록을 모두 지울까요? 모든 기기에서 지워집니다.")) return;
+	if (!await askAction("알림 모두 삭제", "모든 기기에서 알림 기록이 지워집니다.", { danger: true })) return;
 	try {
 		await api("/api/notifications/clear", { body: {} });
 		notif.items = [];
@@ -2723,7 +3132,7 @@ function renderApply(st) {
 				: st.autoRestart ? `쉬는 중 ${Math.floor(s.idleFor / 60000)}분 — 곧 적용` : "쉬는 중";
 			return el("div", { class: "resume-item" },
 				el("div", { class: "info" },
-					el("div", { class: "title", title: s.name }, s.name),
+					el("div", { class: "title", title: displayTitle(s.name) }, displayTitle(s.name)),
 					el("div", { class: "sub" },
 						el("span", { class: "mono" }, s.cwd),
 						el("span", {}, ` · ${s.runningVersion ?? "이전 버전"} · `),
@@ -2744,11 +3153,11 @@ function renderApply(st) {
 }
 
 async function restartNow(s) {
-	if (!confirm(`"${s.name}" 세션을 새 버전으로 다시 시작할까요?\n대화는 이어지지만 접속 중인 브라우저는 새 링크로 다시 들어가야 합니다.`)) return;
+	if (!await askAction("새 버전으로 재시작", `${displayTitle(s.name)}\n대화는 유지되지만 접속 중인 브라우저에서는 새 링크로 다시 접속해야 합니다.`)) return;
 	$("update-error").textContent = "";
 	try {
 		await api(hostUrl(s, "restart"), { body: {} });
-		toast(`다시 시작했습니다: ${s.name}`);
+		toast(`다시 시작했습니다: ${displayTitle(s.name)}`);
 	} catch (err) {
 		$("update-error").textContent = err.message;
 	}
@@ -2790,7 +3199,7 @@ $("update-check").addEventListener("click", () => {
 	loadChangelog(true);
 });
 $("update-run").addEventListener("click", async () => {
-	if (!confirm("omp를 업데이트할까요? 실행 중인 세션은 쉬고 있을 때 새 버전으로 다시 시작됩니다.")) return;
+	if (!await askAction("omp 업데이트", "자동 적용을 켜 둔 세션은 작업이 끝나면 새 버전으로 다시 시작됩니다.")) return;
 	$("update-error").textContent = "";
 	try {
 		renderUpdate(await api("/api/update", { body: {} }));
@@ -3079,12 +3488,16 @@ function visibleEntries() {
 		["세션 파일 (플랜 등)", all.filter(e => e.source === "plan" && match(e))],
 		[`프로젝트${docs.truncated ? " (일부)" : ""}`, all.filter(e => e.source === "project" && match(e))],
 	];
-	if (docs.filter === "all" && recent.length) groups.unshift(["최근 변경", recent.slice(0, 10)]);
+	if (!q && docs.filter === "all" && recent.length) groups.unshift(["최근 변경", recent.slice(0, 10)]);
 	return { groups };
 }
 
 function renderDocList() {
-	for (const b of $("doc-filters").children) b.classList.toggle("on", b.dataset.filter === docs.filter);
+	for (const b of $("doc-filters").children) {
+		const selected = b.dataset.filter === docs.filter;
+		b.classList.toggle("on", selected);
+		b.setAttribute("aria-pressed", String(selected));
+	}
 	const item = e => {
 		const slash = e.path.lastIndexOf("/");
 		const active = docs.current && docs.current.source === e.source && docs.current.path === e.path;
@@ -3158,6 +3571,13 @@ async function showDoc(force = false) {
 	}
 	const entry = findEntry(d);
 	if (!force && `${docKey(d)}:${entry?.mtime}` === docs.shown) return;
+	if (!docs.shown?.startsWith(`${docKey(d)}:`)) {
+		docs.shown = null;
+		$("doc-meta").textContent = d.path;
+		$("doc-download").hidden = true;
+		$("doc-copy-path").hidden = true;
+		body.replaceChildren(el("p", { class: "plan-note" }, "불러오는 중…"));
+	}
 	try {
 		const res = await api(hostUrl(host, `file?source=${d.source}&path=${encodeURIComponent(d.path)}`));
 		if (docs.host !== host || docs.current !== d) return;
@@ -3180,7 +3600,7 @@ async function showDoc(force = false) {
 		docs.shown = `${docKey(d)}:${res.mtime}`;
 		$("doc-meta").textContent = `${d.source === "plan" ? "세션" : "프로젝트"} · ${d.path} · ${formatBytes(res.size)} · ${relTime(res.mtime)} 수정`;
 	} catch (err) {
-		if (docs.host !== host) return;
+		if (docs.host !== host || docs.current !== d) return;
 		docs.shown = null;
 		$("doc-download").hidden = true;
 		$("doc-copy-path").hidden = true;
@@ -3213,6 +3633,7 @@ async function loadDocs() {
 	} catch (err) {
 		if (docs.host !== host) return;
 		$("doc-body").replaceChildren(el("p", { class: "plan-note" }, err.message));
+		if (!docs.current) $("doc-list").replaceChildren(el("div", { class: "doc-empty" }, err.message));
 	}
 }
 
@@ -3223,9 +3644,9 @@ function openDocs(h) {
 	$("doc-download").hidden = true;
 	$("doc-copy-path").hidden = true;
 	$("doc-filter").value = "";
-	$("doc-list").replaceChildren();
+	$("doc-list").replaceChildren(el("div", { class: "doc-empty" }, "불러오는 중…"));
 	$("doc-body").replaceChildren(el("p", { class: "plan-note" }, "불러오는 중…"));
-	$("doc-layout").classList.remove("show-list");
+	$("doc-layout").classList.toggle("show-list", matchMedia("(max-width: 640px)").matches);
 	showModalNoKeyboard($("doc-dialog"));
 	loadDocs();
 	clearInterval(docs.timer);
@@ -3334,7 +3755,7 @@ $("doc-body").addEventListener("click", ev => {
 	else toast(`파일을 찾을 수 없습니다: ${d.path}`, true);
 });
 $("doc-dialog").addEventListener("keydown", ev => {
-	if (!docs.current || findEntry(docs.current)?.kind !== "image" || ev.target.matches("input,textarea")) return;
+	if (!docs.current || findEntry(docs.current)?.kind !== "image" || ev.target.matches("input,textarea") || !$("doc-body").getClientRects().length) return;
 	const { prev, next } = imageNeighbors(docs.current);
 	const target = ev.key === "ArrowLeft" ? prev : ev.key === "ArrowRight" ? next : null;
 	if (target) {
@@ -3356,6 +3777,7 @@ async function loadLists() {
 		state.models = models;
 		fillModelSelect($("new-model"), $("new-model").value, "기본 모델 (설정값)");
 		fillThinkingSelect($("new-thinking"), $("new-model").value, $("new-thinking").value);
+		state.cardRevision++;
 		state.renderedSignature = null; // cards show the models' names
 		render();
 	}).catch(() => {});

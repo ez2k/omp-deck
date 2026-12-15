@@ -7,10 +7,10 @@ self.addEventListener("push", event => {
 	try {
 		data = event.data ? event.data.json() : {};
 	} catch {
-		data = { title: "omp collab", body: event.data ? event.data.text() : "" };
+		data = { title: "omp deck", body: event.data ? event.data.text() : "" };
 	}
 	event.waitUntil(
-		self.registration.showNotification(data.title || "omp collab", {
+		self.registration.showNotification(data.title || "omp deck", {
 			body: data.body || "",
 			tag: data.tag,
 			renotify: Boolean(data.tag),

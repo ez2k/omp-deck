@@ -1,10 +1,11 @@
 {
-	"name": "omp collab",
-	"short_name": "omp",
+	"name": "omp deck",
+	"short_name": "omp deck",
+	"lang": "ko",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",
-	"background_color": "#0f1013",
-	"theme_color": "#0f1013",
+	"background_color": "#f5f7fb",
+	"theme_color": "#315bea",
 	"icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

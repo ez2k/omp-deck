@@ -395,24 +395,29 @@ function redirect(location: string, cookie?: string): Response {
 function loginPage(error?: string, status = 200): Response {
 	const html = `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>omp collab 로그인</title>
+<title>로그인 · omp deck</title>
+<link rel="icon" href="/icon.svg">
 <style>
-:root{color-scheme:light dark;font-family:system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Noto Sans KR",sans-serif;--bg:light-dark(#f4f5f7,#0f1013);--card:light-dark(#fff,#18191e);--border:light-dark(#e2e3e8,#2b2c33);--accent:light-dark(#2f6fdb,#6ea1ff);--accent-fg:light-dark(#fff,#0b1020);--muted:light-dark(#6b6b76,#9a9aa6)}
+:root{color-scheme:light dark;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;--card:light-dark(white,#191e29);--border:light-dark(#dce1ec,#363e50);--muted:light-dark(#58657b,#aab6ca)}
 *{box-sizing:border-box}
-body{display:grid;place-items:center;min-height:100dvh;margin:0;padding:1rem;background:var(--bg)}
-form{display:flex;flex-direction:column;gap:.85rem;width:min(360px,100%);padding:1.75rem 1.5rem;background:var(--card);border:1px solid var(--border);border-radius:14px;box-shadow:0 4px 24px #0000001a}
-h1{margin:0;font-size:1.3rem}
-p.sub{margin:-.4rem 0 .2rem;color:var(--muted);font-size:.9rem}
-input,button{font:inherit;font-size:16px;padding:.7rem .8rem;border-radius:10px;border:1px solid var(--border);background:var(--card);color:inherit}
-button{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600;cursor:pointer}
-.err{color:#d33;margin:0;font-size:.9rem}
+body{display:grid;place-items:center;min-height:100dvh;margin:0;padding:1rem;background:radial-gradient(ellipse at top,#477dff16,transparent 65%),light-dark(#f5f7fb,#10141d);color:light-dark(#162037,#f1f5ff)}
+form{display:grid;width:min(392px,100%);padding:clamp(22px,6vw,36px);background:var(--card);border:1px solid var(--border);border-radius:22px;box-shadow:0 18px 54px #111c3910}
+h1{display:flex;align-items:center;gap:10px;margin:0 0 26px;font-size:23px;letter-spacing:-.05em}
+label{font-weight:650}
+p{margin:6px 0 18px;color:var(--muted);font-size:14px;word-break:keep-all}
+input,button{width:100%;min-width:0;font:inherit;font-size:16px;padding:11px 14px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:inherit}
+input:focus,button:focus-visible{outline:3px solid #315bea40;border-color:#315bea}
+button{margin-top:18px;background:#315bea;border-color:transparent;color:white;font-weight:650;cursor:pointer}
+button:hover{background:#244acf}
+.err{color:light-dark(#bc2743,#ff9b9b);margin:8px 0 0}
 </style></head><body>
 <form method="post" action="/login">
-<h1>omp collab</h1>
-<p class="sub">대시보드 토큰을 입력하세요</p>
-<input type="password" name="token" placeholder="토큰" autocomplete="current-password" autofocus required>
+<h1><img width="38" height="38" src="/icon.svg" alt="">omp deck</h1>
+<label for="token">대시보드 로그인</label>
+<p>서버에 설정한 로그인 토큰을 입력하세요.</p>
+<input id="token" type="password" name="token" placeholder="로그인 토큰" autocomplete="current-password" autocapitalize="off" autofocus required ${error ? 'aria-invalid="true" aria-describedby="error"' : ""}>
+${error ? `<p class="err" id="error" role="alert">${error}</p>` : ""}
 <button type="submit">로그인</button>
-${error ? `<p class="err">${error}</p>` : ""}
 </form></body></html>`;
 	return new Response(html, {
 		status,
@@ -3064,7 +3069,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 		if (pathname === "/api/push/test" && method === "POST") {
 			const body = await readJsonBody(req);
 			const only = typeof body.endpoint === "string" ? body.endpoint : undefined;
-			const sent = await broadcast({ title: "omp collab 테스트 알림", body: "알림이 정상으로 도착했습니다.", tag: "test" }, only);
+			const sent = await broadcast({ title: "omp deck 테스트 알림", body: "알림이 정상으로 도착했습니다.", tag: "test" }, only);
 			if (!sent) return json({ error: "알림을 보내지 못했습니다. 알림을 다시 켜 보세요" }, 502);
 			return json({ ok: true, sent });
 		}

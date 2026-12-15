@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#2f6fdb"/><text x="64" y="84" font-family="system-ui,sans-serif" font-size="52" font-weight="700" fill="#fff" text-anchor="middle">omp</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="17" fill="#315bea"/>
+  <path fill="#fff" d="M29 11a7 7 0 0 1 6 0l18 9a2.3 2.3 0 0 1 0 4L35 33a7 7 0 0 1-6 0l-18-9a2.3 2.3 0 0 1 0-4Z"/>
+  <path fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" d="m12 33 17 8q3 1.5 6 0l17-8m-40 10 17 8q3 1.5 6 0l17-8"/>
+</svg>
