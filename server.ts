@@ -410,15 +410,19 @@ input:focus,button:focus-visible{outline:3px solid #315bea40;border-color:#315be
 button{margin-top:18px;background:#315bea;border-color:transparent;color:white;font-weight:650;cursor:pointer}
 button:hover{background:#244acf}
 .err{color:light-dark(#bc2743,#ff9b9b);margin:8px 0 0}
+#language{width:auto;margin:0 0 0 auto;padding:6px 10px;background:transparent;border-color:var(--border);font-size:13px;color:var(--muted)}
+#language:hover{border-color:#315bea}
 </style></head><body>
 <form method="post" action="/login">
-<h1><img width="38" height="38" src="/icon.svg" alt="">omp deck</h1>
+<h1><img width="38" height="38" src="/icon.svg" alt="">omp deck<button id="language" type="button" lang="en" aria-label="Switch to English" title="Switch to English">EN</button></h1>
 <label for="token">대시보드 로그인</label>
 <p>서버에 설정한 로그인 토큰을 입력하세요.</p>
 <input id="token" type="password" name="token" placeholder="로그인 토큰" autocomplete="current-password" autocapitalize="off" autofocus required ${error ? 'aria-invalid="true" aria-describedby="error"' : ""}>
 ${error ? `<p class="err" id="error" role="alert">${error}</p>` : ""}
 <button type="submit">로그인</button>
-</form></body></html>`;
+</form>
+<script src="/language.js"></script>
+</body></html>`;
 	return new Response(html, {
 		status,
 		headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
@@ -1782,6 +1786,9 @@ const NOTIFY_MIN_TURN_MS = 20_000;
 
 const PUBLIC_ASSETS: Record<string, { file: string; type: string }> = {
 	"/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8" },
+	"/language.js": { file: "language.js", type: "text/javascript; charset=utf-8" },
+	"/english.js": { file: "english.js", type: "text/javascript; charset=utf-8" },
+	"/notifications.js": { file: "notifications.js", type: "text/javascript; charset=utf-8" },
 	"/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
 	"/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
 };
@@ -3075,7 +3082,10 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 		}
 		if (pathname === "/api/update/changelog" && method === "GET") {
 			try {
-				return json(await releaseNotes(OMP_BIN!, { refresh: url.searchParams.get("refresh") === "1" }));
+				return json(await releaseNotes(OMP_BIN!, {
+					refresh: url.searchParams.get("refresh") === "1",
+					original: url.searchParams.get("lang") === "en",
+				}));
 			} catch (err) {
 				return json({ error: err instanceof Error ? err.message : String(err) }, 502);
 			}

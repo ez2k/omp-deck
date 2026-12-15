@@ -264,8 +264,15 @@ function pumpTranslations(ompBin: string): void {
 }
 
 /** Released sections of omp's CHANGELOG.md, newest first, in Korean where translated (translation runs in the background). */
-export async function releaseNotes(ompBin: string, opts: { refresh?: boolean } = {}): Promise<ReleaseNotes> {
+export async function releaseNotes(ompBin: string, opts: { refresh?: boolean; original?: boolean } = {}): Promise<ReleaseNotes> {
 	const parsed = await fetchChangelog(opts.refresh === true);
+	if (opts.original) {
+		return {
+			releases: parsed.map(r => ({ version: r.version, date: r.date, html: renderMarkdown(r.markdown), translated: false })),
+			translating: 0,
+			translationError: null,
+		};
+	}
 	for (const r of parsed) {
 		if (translations.has(r.version) || translating.has(r.version)) continue;
 		const cached = await fs.readFile(translationFile(r.version), "utf8").catch(() => null);

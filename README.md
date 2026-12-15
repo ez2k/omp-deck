@@ -4,30 +4,30 @@
 
 **omp-deck** lets you manage [Oh My Pi (omp)](https://github.com/can1357/oh-my-pi) AI coding agents from a desktop browser or phone. Start a session in tmux, leave it running on a Linux server, and pick up the conversation on another device. You can see which agents need input, approve a plan, or switch between Claude and OpenAI Codex without opening an SSH terminal.
 
-The dashboard includes its own collaboration relay and browser client. The interface is in Korean. The screenshots below use sample projects and accounts.
+The dashboard includes its own collaboration relay and browser client. It opens in Korean for Korean browsers and English otherwise. Use **EN** or **한국어** on the sign-in page or dashboard to switch languages. Your choice stays on this device and does not change the language of your conversations. Screenshots use sample projects and accounts.
 
-![Dark mode dashboard showing active and idle coding sessions, model names, and account usage](docs/screenshots/01-dashboard.png)
+![Dark mode dashboard showing active and idle coding sessions, model names, and account usage](docs/screenshots/en/01-dashboard.png)
 
 ## Manage multiple coding sessions
 
 - **Find a session.** Press `/` to search by title, directory, model, or account. Combine search with filters for running, idle, needs attention, disconnected, or remote sessions. Press `Esc` in the search box to reset.
-- **Join or observe.** Use **접속** for control or the eye icon for read-only access. The **…** menu lets you rename a session, copy a link, folder path, or tmux command, and end a session.
-- **Track usage.** Compare each account’s usage against its limits and see when they reset. On mobile, expand **계정별 사용량**.
-- **Resume work.** Reopen a saved conversation with **세션 재개**. Card or list view and the system, light, or dark theme are saved in your browser.
+- **Join or observe.** Use **Join** for control or the eye icon for read-only access. The **…** menu lets you rename a session, copy a link, folder path, or tmux command, and end a session.
+- **Track usage.** Compare each account’s usage against its limits and see when they reset. On mobile, expand **Account usage**.
+- **Resume work.** Reopen a saved conversation with **Resume**. Card or list view and the system, light, or dark theme are saved in your browser.
 
 | Desktop list view | Mobile dashboard |
 | --- | --- |
-| <img src="docs/screenshots/02-dashboard-light.png" width="760" alt="Light theme with a compact list of tmux sessions and account usage"> | <img src="docs/screenshots/11-mobile.png" width="250" alt="Phone view with session search, status filters, and join buttons"> |
+| <img src="docs/screenshots/en/02-dashboard-light.png" width="760" alt="Light theme with a compact list of tmux sessions and account usage"> | <img src="docs/screenshots/en/11-mobile.png" width="250" alt="Phone view with session search, status filters, and join buttons"> |
 
 ### Start a session and choose a model
 
-Select **새 세션**, choose the server or a connected Mac, browse to a project folder, and enter an optional first prompt. If the folder does not exist, the dashboard asks before creating it.
+Select **New session**, choose the server or a connected Mac, browse to a project folder, and enter an optional first prompt. If the folder does not exist, the dashboard asks before creating it.
 
 Click the model name to change the model, reasoning level, or provider account for the next request. The conversation stays intact. You can pin an account per project or session, or let omp choose based on usage. If a pinned account hits a limit, omp may temporarily use another account.
 
 | New session | Model and account selection |
 | --- | --- |
-| ![Create an omp session with a project directory, model, and prompt](docs/screenshots/03-new-session.png) | ![Select a Claude model, reasoning level, and account for a running agent](docs/screenshots/04-model-account.png) |
+| ![Create an omp session with a project directory, model, and prompt](docs/screenshots/en/03-new-session.png) | ![Select a Claude model, reasoning level, and account for a running agent](docs/screenshots/en/04-model-account.png) |
 
 ### Review plans and control agent permissions
 
@@ -36,7 +36,7 @@ Open the sliders on a session card to set plan mode, fast mode, tool approvals, 
 <details>
 <summary>Session settings screenshot</summary>
 
-<img src="docs/screenshots/13-session-settings.png" width="640" alt="Session preferences for tool approvals, plan mode, automatic compaction, and alerts">
+<img src="docs/screenshots/en/13-session-settings.png" width="640" alt="Session preferences for tool approvals, plan mode, automatic compaction, and alerts">
 
 </details>
 
@@ -48,22 +48,22 @@ Uploads support files up to 2 GB. Name collisions get a numeric suffix rather th
 
 | Markdown preview | Image gallery |
 | --- | --- |
-| ![Rendered Markdown plan beside searchable project files](docs/screenshots/05-files-markdown.png) | ![Image preview with gallery navigation, download, and path copy controls](docs/screenshots/06-files-images.png) |
+| ![Rendered Markdown plan beside searchable project files](docs/screenshots/en/05-files-markdown.png) | ![Image preview with gallery navigation, download, and path copy controls](docs/screenshots/en/06-files-images.png) |
 
 ### Telegram bot and web push notifications
 
-Ask the **제어 봇** control bot which sessions need attention, request a progress summary, or send instructions to an agent. Connect Telegram to continue the same conversation from your phone. The bot can also manage sessions and delegate screen tasks to a Mac.
+Ask the **Control bot** which sessions need attention, request a progress summary, or send instructions to an agent. Connect Telegram to continue the same conversation from your phone. The bot can also manage sessions and delegate screen tasks to a Mac.
 
 | Dashboard chat | Mobile chat |
 | --- | --- |
-| <img src="docs/screenshots/07-control-bot.png" width="620" alt="Control bot summarizing progress across coding sessions"> | <img src="docs/screenshots/12-mobile-bot.png" width="240" alt="Mobile view of the same control bot conversation"> |
+| <img src="docs/screenshots/en/07-control-bot.png" width="620" alt="Control bot summarizing progress across coding sessions"> | <img src="docs/screenshots/en/12-mobile-bot.png" width="240" alt="Mobile view of the same control bot conversation"> |
 
 Get notified when an agent needs input, requests plan approval, or finishes work, including its background jobs. Open a notification to return to the session or review the plan. Web push requires HTTPS. On iPhone or iPad, add the dashboard to the Home Screen in Safari and open it from there.
 
 <details>
 <summary>Notification history screenshot</summary>
 
-<img src="docs/screenshots/10-notifications.png" width="600" alt="Notification history with pending reviews and completed agent tasks">
+<img src="docs/screenshots/en/10-notifications.png" width="600" alt="Notification history with pending reviews and completed agent tasks">
 
 </details>
 
@@ -78,8 +78,8 @@ HOST=127.0.0.1 bun run start
 ```
 
 1. Open `http://127.0.0.1:7470` on the server or through an SSH tunnel. Use the temporary login token printed at startup. Set `OMP_WEB_TOKEN` to a strong, private value for a persistent login.
-2. Open **업데이트** (Updates). On a fresh install, choose **세션 화면 다시 빌드** to build the `/join/` browser client for your installed omp version. If an omp update is offered instead, updating also rebuilds the client. The build needs Git and network access.
-3. Register the session extensions below, then choose **새 세션** (New session). For phone access, configure HTTPS before making the dashboard reachable outside the server.
+2. Open **Updates**. On a fresh install, rebuild the `/join/` browser client for your installed omp version. If an omp update is offered instead, updating also rebuilds the client. The build needs Git and network access.
+3. Register the session extensions below, then choose **New session**. For phone access, configure HTTPS before making the dashboard reachable outside the server.
 
 ### Session extensions
 
@@ -105,7 +105,7 @@ These extensions report background work, apply model and account changes, forwar
 | `OMP_BIN` | `omp` on `PATH` | Path to the omp executable |
 | `OMP_WEB_BROKER_PORT` | `7473` | Loopback port for the omp auth broker |
 
-For a reverse proxy, forward HTTP and WebSocket upgrades to the dashboard and enter the public HTTPS URL under **릴레이** (Relay). Alternatively, use the built-in Let's Encrypt flow with Cloudflare DNS. Port `7472` is reserved for local session traffic. Keep it and the auth broker on loopback; do not publish them. If you change `PORT`, also put the same `PORT=…` line in `data/env` so the extensions can find the server.
+For a reverse proxy, forward HTTP and WebSocket upgrades to the dashboard and enter the public HTTPS URL under **Relay**. Alternatively, use the built-in Let's Encrypt flow with Cloudflare DNS. Port `7472` is reserved for local session traffic. Keep it and the auth broker on loopback; do not publish them. If you change `PORT`, also put the same `PORT=…` line in `data/env` so the extensions can find the server.
 
 ### Run as a systemd service
 
@@ -123,13 +123,13 @@ sudo systemctl enable --now omp-web
 
 ## Remote Macs
 
-Open **원격 컴퓨터** (Remote computers), expand the setup instructions, and run the installation command on the Mac. Grant Screen Recording and Accessibility permissions for computer control. Select the connected Mac when creating a session.
+Open **Remote computers**, expand the setup instructions, and run the installation command on the Mac. Grant Screen Recording and Accessibility permissions for computer control. Select the connected Mac when creating a session.
 
 - Manage Mac sessions alongside Linux sessions. Dashboard-launched Mac sessions use the server’s omp auth broker for Claude and Codex logins. The standalone `codex` CLI has its own login.
 - Delegate screen tasks with `remote_computer`. Only one session controls the screen at a time. Other tasks wait in order, for up to 30 minutes. A session releases the screen at the end of its turn or after three minutes of inactivity.
 - With macOS Screen Sharing enabled, unlock the Mac for 30 minutes to 8 hours, or lock it again early. The password is sent to the Mac for that unlock and is not saved. The display stays awake during the hold.
 
-<img src="docs/screenshots/08-remote-computers.png" width="680" alt="Connected Macs with permissions, screen availability, and lock status">
+<img src="docs/screenshots/en/08-remote-computers.png" width="680" alt="Connected Macs with permissions, screen availability, and lock status">
 
 ## Updates
 
@@ -138,7 +138,7 @@ The dashboard checks for omp updates, shows release notes, and rebuilds the matc
 <details>
 <summary>Update and restart controls</summary>
 
-<img src="docs/screenshots/09-update.png" width="650" alt="Installed and available omp versions, idle restart controls, and release notes">
+<img src="docs/screenshots/en/09-update.png" width="650" alt="Installed and available omp versions, idle restart controls, and release notes">
 
 </details>
 

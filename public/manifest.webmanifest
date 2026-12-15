@@ -1,7 +1,6 @@
 {
 	"name": "omp deck",
 	"short_name": "omp deck",
-	"lang": "ko",
 	"start_url": "/",
 	"scope": "/",
 	"display": "standalone",

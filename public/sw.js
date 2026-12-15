@@ -1,4 +1,11 @@
 // omp collab dashboard service worker: shows Web Push notifications and opens what they are about on click.
+importScripts("/notifications.js");
+
+async function pushInEnglish() {
+	const pref = await caches.match("/language", { cacheName: "omp-deck-preferences" }).catch(() => null);
+	return pref ? (await pref.text()) === "en" : !/^ko\b/i.test(navigator.language);
+}
+
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 
@@ -9,16 +16,17 @@ self.addEventListener("push", event => {
 	} catch {
 		data = { title: "omp deck", body: event.data ? event.data.text() : "" };
 	}
-	event.waitUntil(
-		self.registration.showNotification(data.title || "omp deck", {
+	event.waitUntil(pushInEnglish().then(english => {
+		if (english) englishNotification(data);
+		return self.registration.showNotification(data.title || "omp deck", {
 			body: data.body || "",
 			tag: data.tag,
 			renotify: Boolean(data.tag),
 			icon: "/icon.svg",
 			badge: "/icon.svg",
 			data: { url: data.url || "/", id: data.id || null, kind: data.kind || null },
-		}),
-	);
+		});
+	}));
 });
 
 self.addEventListener("notificationclick", event => {
