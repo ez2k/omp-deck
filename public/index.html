@@ -326,6 +326,32 @@ form.grid .field { display: flex; flex-direction: column; gap: .3rem; font-size:
 .acct-selects:not(:empty) { background: var(--bg); border-radius: 11px; padding: 13px 15px; }
 .account-info { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .account-info b { color: var(--fg); margin-right: 8px; }
+.dlg-head .rules-link { color: var(--accent); font-size: 13px; padding-inline: 8px; }
+.rules-scope { display: grid; gap: 6px; font-weight: 600; font-size: 14px; }
+#rules-scope { text-overflow: ellipsis; }
+#rules-context { margin: 10px 0 0; font-size: 13px; }
+#rules-content { margin-top: 18px; font-size: 14px; }
+#rules-content h3 { font-size: 14px; margin: 20px 0 8px; }
+#rules-content p { margin: 8px 0; }
+#rules-content details { margin: 14px 0; }
+#rules-content summary { cursor: pointer; color: var(--muted); padding-block: 6px; }
+.rule-list { margin: 0; padding-inline: 15px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; }
+.rule-list > div { display: grid; grid-template-columns: minmax(96px, 30%) 1fr; gap: 8px; align-items: center; padding: 12px 0; }
+.rule-list > div + div { border-top: 1px solid var(--border); }
+.rule-list dt { font-weight: 650; }
+.rule-list dt code { display: block; color: var(--accent); }
+.rule-list dd { margin: 0; min-width: 0; }
+.rule-list dd code { display: block; font-size: 13px; }
+.rule-list dd .pill { margin-left: 6px; }
+.rule-list dd > div + div { margin-top: 8px; }
+@media (max-width: 480px) {
+	.rule-list > div { grid-template-columns: 1fr; gap: 5px; }
+	.rule-list dt code { display: inline; margin-left: 8px; }
+}
+@media (min-width: 1121px) and (max-width: 1280px) {
+	.nav { gap: 15px; }
+	.nav svg.i { display: none; }
+}
 .acct-selects > .current { order: -1; }
 .acct-selects > .other { border-top: 1px solid var(--border); padding-top: 12px; }
 .acct-selects > .other > span { color: var(--muted); font-size: 13px; }
@@ -782,6 +808,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<div class="brand"><img width="34" height="34" alt="" src="/icon.svg">omp deck</div>
 		<nav id="nav" class="nav" aria-label="주 메뉴">
 			<button class="ghost" id="home" aria-current="page"><svg class="i"><use href="#i-grid"/></svg>대시보드</button>
+			<button class="ghost" id="open-rules" aria-haspopup="dialog"><svg class="i"><use href="#i-cpu"/></svg>모델 룰</button>
 			<button class="ghost" id="open-nodes"><svg class="i"><use href="#i-laptop"/></svg>원격 컴퓨터</button>
 			<button class="ghost" id="open-bot"><svg class="i"><use href="#i-bot"/></svg>제어 봇</button>
 			<button class="ghost" id="open-relay"><svg class="i"><use href="#i-globe"/></svg>릴레이</button>
@@ -853,6 +880,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 <dialog id="new-dialog" class="modal">
 	<div class="dlg-head">
 		<h2>새 세션 만들기</h2>
+		<button type="button" class="ghost rules-link" data-open="open-rules" aria-haspopup="dialog">모델 룰</button>
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="dlg-body">
@@ -904,6 +932,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 <dialog id="model-dialog" class="modal">
 	<div class="dlg-head">
 		<h2 id="model-title">모델 바꾸기</h2>
+		<button type="button" class="ghost rules-link" id="session-rules" aria-haspopup="dialog">모델 룰</button>
 		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
 	</div>
 	<div class="dlg-body">
@@ -918,6 +947,19 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<span class="msg" id="model-error"></span>
 		<button type="button" data-close>취소</button>
 		<button type="submit" class="primary" form="model-form">바꾸기</button>
+	</div>
+</dialog>
+
+<dialog id="rules-dialog" class="modal">
+	<div class="dlg-head">
+		<h2>모델 룰</h2>
+		<button type="button" class="ghost sq" id="rules-reload" title="새로고침" aria-label="새로고침"><svg class="i"><use href="#i-refresh"/></svg></button>
+		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
+	</div>
+	<div class="dlg-body">
+		<label class="rules-scope">조회 대상<select id="rules-scope"></select></label>
+		<p id="rules-context" class="muted"></p>
+		<div id="rules-content" aria-live="polite"></div>
 	</div>
 </dialog>
 
@@ -2328,6 +2370,107 @@ function openModelDialog(h) {
 	modelDialog.showModal();
 }
 
+// ---------- read-only model routing ----------
+const roleNames = new Map([
+	["default", t("기본 대화", "Default chat")], ["smol", t("빠른 작업", "Fast tasks")],
+	["slow", t("심층 추론", "Reasoning")], ["vision", t("이미지 분석", "Vision")],
+	["plan", t("계획 수립", "Planning")], ["commit", t("커밋", "Commits")],
+	["tiny", t("경량 작업", "Lightweight tasks")], ["memory", t("메모리", "Memory")],
+	["task", t("하위 작업", "Subtasks")], ["advisor", t("자문", "Advisor")],
+	["widget", t("작업 위젯", "Job widgets")], ["image", t("이미지 생성", "Image generation")],
+	["web", t("웹 검색", "Web search")], ["speech", t("음성 합성", "Speech")],
+	["dictation", t("음성 인식", "Dictation")], ["judge", t("판정", "Judge")],
+]);
+
+function ruleSelector(selector) {
+	const suffix = /:(off|minimal|low|medium|high|xhigh|max|auto|persistent|inherit)$/.exec(selector);
+	const id = suffix ? selector.slice(0, suffix.index) : selector;
+	const level = suffix?.[1];
+	return el("div", {},
+		el("b", { "data-selector": id }),
+		level && el("span", { class: "pill" }, THINKING_NAMES[level] ?? level),
+		el("code", {}, selector));
+}
+
+// The catalog and the on-demand rules request can finish in either order.
+function showRuleNames() {
+	for (const label of $("rules-content").querySelectorAll("[data-selector]")) {
+		const model = state.models.find(m => m.selector === label.dataset.selector);
+		if (!model) continue;
+		label.textContent = model.name;
+		label.parentElement.querySelector("code").className = "muted";
+	}
+}
+
+function ruleList(entries, roles = false) {
+	return el("dl", { class: "rule-list" }, entries.map(([key, value]) => {
+		const choices = Array.isArray(value) ? value : value?.split(",").map(s => s.trim()).filter(Boolean);
+		return el("div", {},
+			el("dt", {}, roles && roleNames.get(key), el("code", {}, roles ? `@${key}` : key)),
+			el("dd", {}, !choices ? t("omp 자동 선택", "Selected by omp")
+				: choices.length ? choices.map(ruleSelector) : t("대체 모델 없음", "No fallback")));
+	}));
+}
+
+function renderRules({ roles, agents, chains, thinking, preset, fallbackEnabled }) {
+	const assigned = Object.entries(roles);
+	const defaults = [...roleNames.keys()].filter(key => !Object.hasOwn(roles, key)).map(key => [key, null]);
+	const agentRules = Object.entries(agents);
+	const fallbackRules = Object.entries(chains);
+	$("rules-content").replaceChildren(
+		el("p", {}, t("기본 생각 수준", "Default reasoning"), " · ",
+			el("b", {}, THINKING_NAMES[thinking] ?? thinking ?? t("omp 기본값", "omp default")),
+			preset && `   /   ${t("시작 프리셋", "Startup preset")} · ${preset}`),
+		el("h3", {}, t("역할별 모델", "Model roles")),
+		assigned.length ? ruleList(assigned, true) : el("p", { class: "muted" }, t("지정한 역할이 없습니다.", "No role assignments.")),
+		...(defaults.length ? [el("details", {},
+			el("summary", {}, `${t("지정하지 않은 역할", "Unassigned roles")} (${defaults.length})`),
+			ruleList(defaults, true))] : []),
+		el("h3", {}, t("서브에이전트별 지정 모델", "Subagent overrides")),
+		agentRules.length ? ruleList(agentRules) : el("p", { class: "muted" }, t("별도 지정 없음", "No overrides")),
+		el("h3", {}, t("오류 시 대체 모델", "Retry fallbacks"), " · ", fallbackEnabled ? t("켜짐", "On") : t("꺼짐", "Off")),
+		fallbackRules.length ? ruleList(fallbackRules) : el("p", { class: "muted" }, t("별도 지정 없음", "No custom chains")),
+		el("p", { class: "muted" }, t("후보가 여러 개면 위에서부터 선택합니다. 프리셋이나 세션에서 직접 바꾼 모델은 저장된 룰과 다를 수 있습니다.",
+			"Candidates are tried in order. A preset or session override can differ from these saved rules.")));
+	showRuleNames();
+}
+
+const rulesDialog = $("rules-dialog");
+const rulesScope = $("rules-scope");
+let rulesRequest;
+async function loadRules() {
+	rulesRequest?.abort();
+	const request = rulesRequest = new AbortController();
+	const host = state.hosts.find(h => h.instanceId === rulesScope.value);
+	const content = $("rules-content");
+	content.replaceChildren(el("span", { class: "spinner" }), " ", t("불러오는 중…", "Loading…"));
+	$("rules-context").textContent = host
+		? `${host.cwd} · ${t("현재 대화", "Current chat")}: ${host.model ? `${host.model.provider}/${host.model.id}` : "—"}`
+		: t("서버 전역 설정입니다. 세션을 선택하면 해당 컴퓨터의 프로젝트 설정도 반영합니다.",
+			"Global server settings. Choose a session to include project settings on its host.");
+	try {
+		if (rulesScope.value && !host) throw new Error(t("세션을 찾을 수 없습니다", "Session not found."));
+		const rules = await api(host ? hostUrl(host, "model-rules") : "/api/model-rules", { signal: request.signal });
+		if (!request.signal.aborted) renderRules(rules);
+	} catch (err) {
+		if (!request.signal.aborted) content.replaceChildren(el("p", { role: "alert" }, err.message));
+	}
+}
+
+function openRules(host) {
+	rulesScope.replaceChildren(el("option", { value: "" }, t("서버 기본 설정", "Server defaults")),
+		...state.hosts.map(h => el("option", { value: h.instanceId }, `${h.node?.name ?? t("이 서버", "This server")} · ${hostName(h)}`)));
+	rulesScope.value = host?.instanceId ?? "";
+	if (host && !rulesScope.value) return toast(t("세션을 찾을 수 없습니다", "Session not found."), true);
+	showModalNoKeyboard(rulesDialog);
+	loadRules();
+}
+$("open-rules").onclick = () => openRules();
+$("session-rules").onclick = () => openRules(modelChange.host);
+$("rules-reload").onclick = loadRules;
+rulesScope.onchange = loadRules;
+rulesDialog.onclose = () => rulesRequest?.abort();
+
 // ---------- accounts: pick which logged-in account a session / project uses ----------
 
 /** Providers with more than one logged-in account (only those have anything to choose). */
@@ -2624,7 +2767,7 @@ for (const d of document.querySelectorAll("dialog.modal")) {
 	const heading = d.querySelector("h2");
 	heading.id ||= `${d.id}-title`;
 	d.setAttribute("aria-labelledby", heading.id);
-	const glyph = { new: "plus", resume: "history", nodes: "laptop", bot: "bot", relay: "globe", update: "refresh", notify: "bell" }[d.id.split("-")[0]];
+	const glyph = { new: "plus", resume: "history", nodes: "laptop", bot: "bot", relay: "globe", update: "refresh", notify: "bell", rules: "cpu" }[d.id.split("-")[0]];
 	if (glyph) heading.prepend(icon(glyph));
 	for (const msg of d.querySelectorAll(".msg, [id$='-error']")) msg.setAttribute("role", "alert");
 	for (const input of d.querySelectorAll("input[type=search],textarea[placeholder]")) {
@@ -3819,6 +3962,7 @@ async function loadLists() {
 	loadAccounts();
 	api("/api/models").then(({ models }) => {
 		state.models = models;
+		if (rulesDialog.open) showRuleNames();
 		fillModelSelect($("new-model"), $("new-model").value, t("기본 모델 (설정값)", "Default model (from settings)"));
 		fillThinkingSelect($("new-thinking"), $("new-model").value, $("new-thinking").value);
 		state.cardRevision++;

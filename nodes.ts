@@ -98,7 +98,7 @@ async function extensionsHash(): Promise<string> {
 
 interface NodeCommand {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock" | "lock";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock" | "lock" | "model-rules";
 	[key: string]: unknown;
 }
 

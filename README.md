@@ -29,6 +29,10 @@ Click the model name to change the model, reasoning level, or provider account f
 | --- | --- |
 | ![Create an omp session with a project directory, model, and prompt](docs/screenshots/en/03-new-session.png) | ![Select a Claude model, reasoning level, and account for a running agent](docs/screenshots/en/04-model-account.png) |
 
+### Inspect model rules
+
+Open **Model rules** to see the server’s saved role assignments, default reasoning level, subagent overrides, and ordered retry fallbacks. Choose a session to include its project settings on Linux or Mac. Opening **Model rules** from the model picker selects that session directly. This view is read-only: the current chat model and session-specific presets can differ from the saved settings.
+
 ### Review plans and control agent permissions
 
 Open the sliders on a session card to set plan mode, fast mode, tool approvals, conversation compaction, automatic restarts, and notifications. When a plan is ready, review it in the browser, approve it, request changes, or save it. Fast mode, tool approval, and auto-compaction settings are reapplied after a restart.

@@ -3,6 +3,7 @@
 // Translate the static template once, before any project or session content is inserted.
 if (en) {
 	const labels = {
+		"모델 룰": "Model rules", "조회 대상": "Scope", "새로고침": "Refresh",
 		"메뉴": "Menu", "주 메뉴": "Main navigation", "대시보드": "Dashboard",
 		"원격 컴퓨터": "Remote computers", "제어 봇": "Control bot", "릴레이": "Relay", "업데이트": "Updates",
 		"연결 중": "Connecting", "작업 알림": "Task notifications", "테마": "Theme", "로그아웃": "Sign out",
@@ -104,6 +105,8 @@ function localizeResponse(path, data) {
 }
 
 const serverMessages = {
+	"모델 룰을 읽을 수 없습니다. omp 설정과 작업 폴더를 확인하세요.": "Cannot read model rules. Check the omp settings and working directory.",
+	"원격 모델 룰을 읽을 수 없습니다. Mac 연결 프로그램과 omp 설정을 확인하세요.": "Cannot read remote model rules. Check the Mac agent and omp settings.",
 	"인증이 필요합니다": "Sign in to continue.",
 	"찾을 수 없습니다": "Not found.",
 	"호스트를 찾을 수 없습니다": "Session host not found.",

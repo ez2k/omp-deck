@@ -48,8 +48,8 @@ const log = (...args: unknown[]) => console.log(new Date().toISOString(), ...arg
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 
-async function run(cmd: string[], timeoutMs = 20_000, env?: Record<string, string>) {
-	const proc = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe", ...(env ? { env: { ...process.env, ...env } } : {}) });
+async function run(cmd: string[], timeoutMs = 20_000, env?: Record<string, string>, cwd?: string) {
+	const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", ...(env ? { env: { ...process.env, ...env } } : {}) });
 	const timer = setTimeout(() => proc.kill(), timeoutMs);
 	try {
 		const [stdout, stderr, code] = await Promise.all([
@@ -828,7 +828,7 @@ async function sessionCommand(extra: string): Promise<string> {
 
 interface Command {
 	id: string;
-	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock" | "lock";
+	type: "new" | "stop" | "link" | "permissions" | "update" | "task" | "task-cancel" | "dirs" | "restart" | "rename" | "files" | "file" | "upload" | "receive" | "unlock" | "lock" | "model-rules";
 	[key: string]: unknown;
 }
 type Result = { ok: true; data?: unknown } | { ok: false; error: string; code?: string };
@@ -912,6 +912,21 @@ async function handle(c: Command): Promise<Result> {
 			return error ? { ok: false, error } : { ok: true };
 		}
 		if (c.type === "rename") return await renameSession(host, String(c.title ?? ""));
+		if (c.type === "model-rules") {
+			const args = [OMP, "config", "list", "--json", "--config", OVERLAY];
+			if (await Bun.file(DASH_OVERLAY).exists()) args.push("--config", DASH_OVERLAY);
+			const r = await run(args, 12_000, { NO_COLOR: "1" }, host.cwd);
+			// Never send the complete config or its parser diagnostics over the wire.
+			let config: Record<string, { value?: unknown }>;
+			if (r.code !== 0) return { ok: false, error: "모델 룰을 읽을 수 없습니다" };
+			try {
+				config = JSON.parse(r.stdout);
+			} catch {
+				return { ok: false, error: "모델 룰을 읽을 수 없습니다" };
+			}
+			const keys = ["modelRoles", "task.agentModelOverrides", "defaultThinkingLevel", "modelPreset", "retry.modelFallback", "retry.fallbackChains"];
+			return { ok: true, data: Object.fromEntries(keys.map(key => [key, { value: config[key]?.value }])) };
+		}
 		if (c.type === "files") return { ok: true, data: await listFiles(host) };
 		if (c.type === "file") return await readFile(host, c);
 		if (c.type === "upload") return await uploadFile(host, c);

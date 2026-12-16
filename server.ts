@@ -152,8 +152,9 @@ class OmpError extends Error {
 
 // ---------- helpers ----------
 
-async function runOmp(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function runOmp(args: string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
 	const proc = Bun.spawn([OMP_BIN!, ...args], {
+		cwd,
 		stdout: "pipe",
 		stderr: "pipe",
 		env: { ...process.env, NO_COLOR: "1" },
@@ -336,6 +337,36 @@ async function listModels(): Promise<ModelInfo[]> {
 	return list;
 }
 
+/** Only expose model assignments, never the rest of `omp config list` or its diagnostics. */
+type ModelConfig = Record<string, { value?: unknown }>;
+function modelRules(config: ModelConfig): Response {
+	const entries = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+	const assignments = (value: unknown) => Object.fromEntries(entries(value).filter(([, v]) => typeof v === "string" && v.trim()));
+	const thinking = config.defaultThinkingLevel?.value;
+	const preset = config.modelPreset?.value;
+	const chains = entries(config["retry.fallbackChains"]?.value)
+		.filter(([, v]) => Array.isArray(v) && v.every(s => typeof s === "string"));
+	return json({
+		roles: assignments(config.modelRoles?.value),
+		agents: assignments(config["task.agentModelOverrides"]?.value),
+		thinking: typeof thinking === "string" ? thinking : null,
+		preset: typeof preset === "string" ? preset : null,
+		fallbackEnabled: config["retry.modelFallback"]?.value !== false,
+		chains: Object.fromEntries(chains),
+	});
+}
+
+async function readModelRules(host?: Host): Promise<Response> {
+	const scope = host ? ["--config", host.access === "view" ? VIEW_OVERLAY_PATH : OVERLAY_PATH] : ["--scope", "global"];
+	try {
+		const result = await runOmp(["config", "list", "--json", ...scope], host?.cwd);
+		if (result.code === 0) return modelRules(JSON.parse(result.stdout));
+	} catch {
+		// A failed config load can include private YAML in its error message.
+	}
+	return json({ error: "모델 룰을 읽을 수 없습니다. omp 설정과 작업 폴더를 확인하세요." }, 502);
+}
+
 function shellQuote(s: string): string {
 	return `'${s.replaceAll("'", `'\\''`)}'`;
 }
@@ -477,6 +508,11 @@ async function remoteHostAction(host: Host & { node: { id: string } }, action: s
 	if (action === "stop") {
 		const r = await nodeCommand(host.node.id, "stop", { instanceId: host.instanceId });
 		return r.ok ? json({ ok: true }) : json({ error: r.error }, 502);
+	}
+	if (action === "model-rules") {
+		const r = await nodeCommand(host.node.id, "model-rules", { instanceId: host.instanceId, sessionId: host.sessionId });
+		if (!r.ok || !r.data) return json({ error: "원격 모델 룰을 읽을 수 없습니다. Mac 연결 프로그램과 omp 설정을 확인하세요." }, 502);
+		return modelRules(r.data as ModelConfig);
 	}
 	if (action === "files") return await remoteFiles(host);
 	if (action === "file") return await remoteFileView(host, url);
@@ -3123,6 +3159,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 				return json({ accounts: [], byCwd: {} });
 			}
 		}
+		if (pathname === "/api/model-rules" && method === "GET") return await readModelRules();
 		if (pathname === "/api/models" && method === "GET") {
 			try {
 				return json({ models: await listModels() });
@@ -3130,9 +3167,9 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 				return json({ models: [] });
 			}
 		}
-		const m = pathname.match(/^\/api\/hosts\/([^/]+)\/(link|stop|files|file|raw|restart|rename|plan-review|model|upload|settings)$/);
+		const m = pathname.match(/^\/api\/hosts\/([^/]+)\/(link|stop|files|file|raw|restart|rename|plan-review|model|model-rules|upload|settings)$/);
 		const readOnly =
-			m?.[2] === "files" || m?.[2] === "file" || m?.[2] === "raw" || (m?.[2] === "plan-review" && method === "GET");
+			m?.[2] === "files" || m?.[2] === "file" || m?.[2] === "raw" || m?.[2] === "model-rules" || (m?.[2] === "plan-review" && method === "GET");
 		if (m && method === (readOnly ? "GET" : "POST")) {
 			let instanceId = decodeURIComponent(m[1]);
 			if (!INSTANCE_ID_RE.test(instanceId)) return json({ error: "instanceId 형식이 올바르지 않습니다" }, 400);
@@ -3141,11 +3178,12 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			const sid = url.searchParams.get("sid");
 			const remote = remoteHost(instanceId, sid);
 			if (remote) return await remoteHostAction(remote as unknown as Host & { node: { id: string } }, m[2]!, req, url);
-			if (sid && SESSION_ID_RE.test(sid)) {
+			if (m[2] === "model-rules" || (sid && SESSION_ID_RE.test(sid))) {
 				const hosts = await listHosts();
-				if (!hosts.some(h => h.instanceId === instanceId)) {
-					instanceId = hosts.find(h => h.sessionId === sid)?.instanceId ?? instanceId;
-				}
+				const host = hosts.find(h => h.instanceId === instanceId)
+					?? (sid && SESSION_ID_RE.test(sid) ? hosts.find(h => h.sessionId === sid) : undefined);
+				if (m[2] === "model-rules") return host ? await readModelRules(host) : json({ error: "세션을 찾을 수 없습니다" }, 404);
+				instanceId = host?.instanceId ?? instanceId;
 			}
 			if (m[2] === "files") return await listFiles(instanceId);
 			if (m[2] === "file") return await readFileView(instanceId, url);
