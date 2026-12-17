@@ -3,6 +3,7 @@
 // Translate the static template once, before any project or session content is inserted.
 if (en) {
 	const labels = {
+		"열린 세션": "Open sessions", "새 탭에서 열기": "Open in new tab",
 		"모델 룰": "Model rules", "조회 대상": "Scope", "새로고침": "Refresh",
 		"메뉴": "Menu", "주 메뉴": "Main navigation", "대시보드": "Dashboard",
 		"원격 컴퓨터": "Remote computers", "제어 봇": "Control bot", "릴레이": "Relay", "업데이트": "Updates",

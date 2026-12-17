@@ -31,11 +31,11 @@ self.addEventListener("push", event => {
 
 self.addEventListener("notificationclick", event => {
 	event.notification.close();
-	const { url = "/", id = null, kind = null } = event.notification.data || {};
+	const { url = "/", id = null } = event.notification.data || {};
 	event.waitUntil(
 		(async () => {
-			// A pending plan is reviewed in the dashboard: reuse an open one instead of stacking windows.
-			if (id && kind === "plan") {
+			// Reuse the dashboard and its live sessions instead of opening another guest.
+			if (id) {
 				const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
 				const dashboard = windows.find(w => {
 					const u = new URL(w.url);
@@ -47,8 +47,7 @@ self.addEventListener("notificationclick", event => {
 					return;
 				}
 			}
-			// `/n/<id>` redirects to the session itself, or to the dashboard when that is the right place.
-			await self.clients.openWindow(new URL(url, self.location.origin).href);
+			await self.clients.openWindow(new URL(id ? `/?n=${encodeURIComponent(id)}` : url, self.location.origin).href);
 		})(),
 	);
 });

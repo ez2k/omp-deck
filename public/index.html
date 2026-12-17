@@ -258,6 +258,41 @@ main { width: calc(100% - 2 * var(--gutter)); padding: 30px 0 calc(5rem + env(sa
 .empty p { margin: .25rem 0 1.2rem; }
 .empty button { margin: 0 .2rem; }
 
+/* Keep inactive guests laid out at the same size: the transcript virtualizes its rows. */
+#session-strip, #session-tabs, .session-tab { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#session-strip { max-width: 1380px; margin: auto; height: 54px; font-size: 13px; }
+#session-strip > button { flex: none; padding-inline: 10px; color: var(--muted); }
+#session-tabs { flex: 1; overflow-x: auto; scrollbar-width: none; padding: 3px; }
+.session-tab { gap: 0; min-width: min(150px, 62%); max-width: 290px; background: var(--surface); border-radius: 10px; color: var(--muted); }
+.session-tab.current { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.session-tab button { min-width: 0; padding-inline: 10px; }
+.session-tab button:first-child { flex: 1; justify-content: start; padding-right: 2px; }
+.session-tab button:last-child { flex: none; font: 18px/1 system-ui; }
+.session-tab button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.session-tab span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.session-tab .tab-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.session-tab[data-state="busy"] .tab-dot { background: var(--accent); }
+.session-tab[data-state="attention"] .tab-dot { background: var(--warn); }
+.session-tab[data-state="error"] .tab-dot { background: var(--err); }
+body.in-session .topbar { position: fixed; inset: 0 0 auto; padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); }
+body.in-session .topbar-inner { display: none; }
+html:has(body.in-session) { overflow: hidden; }
+.session-pane {
+	position: fixed; z-index: 4; inset: calc(55px + env(safe-area-inset-top)) 0 var(--keyboard, 0px);
+	display: flex; flex-direction: column; background: var(--bg); padding-bottom: env(safe-area-inset-bottom);
+}
+.session-pane[inert] { visibility: hidden; pointer-events: none; }
+.session-pane iframe { flex: 1; width: 100%; min-height: 0; border: none; }
+.session-notice { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 12px; background: var(--card); overflow-wrap: anywhere; }
+.session-notice:only-child { flex: 1; }
+.session-notice button { flex: none; }
+@media (max-width: 700px) {
+	#session-strip > button { padding-inline: 8px; }
+	#session-strip > button span { display: none; }
+	.session-tab { min-width: min(150px, max(110px, 50% - 3px)); max-width: 210px; }
+	.session-tab button { min-height: 42px; }
+}
+
 /* ---------- banner & toasts ---------- */
 #banner { display: none; background: var(--err); color: #fff; padding: .55rem 1rem; text-align: center; font-size: .9rem; }
 #toasts { position: fixed; right: 1.25rem; bottom: calc(1.25rem + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: .5rem; z-index: 20; pointer-events: none; }
@@ -573,8 +608,6 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 .install-cmd { display: flex; gap: .5rem; align-items: stretch; }
 .install-cmd code { flex: 1; min-width: 0; padding: .6rem .75rem; border-radius: 10px; background: var(--surface); font-size: .76rem; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
 .nodes-note { margin: .6rem 0 0; font-size: .78rem; color: var(--faint); line-height: 1.5; }
-.card.flash { animation: flash 1.6s ease-out; }
-@keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent); } }
 .update-versions .ok { color: var(--ok); }
 .update-versions .warn { color: var(--warn); }
 .apply-head { display: flex; align-items: center; gap: .75rem; margin: 1.25rem 0 .5rem; flex-wrap: wrap; }
@@ -822,7 +855,13 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 			<form method="post" action="/logout"><button type="submit" class="ghost" title="로그아웃" aria-label="로그아웃"><svg class="i"><use href="#i-logout"/></svg></button></form>
 		</div>
 	</div>
+	<nav id="session-strip" aria-label="열린 세션" hidden>
+		<button class="ghost" id="session-home" title="대시보드" aria-label="대시보드"><svg class="i"><use href="#i-grid"/></svg><span>대시보드</span></button>
+		<div id="session-tabs"></div>
+		<button class="ghost" id="session-popout" title="새 탭에서 열기" aria-label="새 탭에서 열기" hidden><svg class="i"><use href="#i-open"/></svg></button>
+	</nav>
 </header>
+<div id="session-panes"></div>
 <main>
 	<div class="section-head">
 		<h1 class="section-title">세션 <span class="count" id="host-count"></span></h1>
@@ -1358,19 +1397,180 @@ function updateRefreshed() {
 
 // ---------- actions ----------
 
-async function openHost(h, access) {
-	// Open synchronously inside the click handler so popup blockers allow it.
-	const w = window.open("", "_blank");
-	try {
-		const { url, localOnly } = await api(hostUrl(h, "link"), { body: { access } });
-		if (localOnly) toast(LOCAL_ONLY_WARNING, true);
-		if (!w) { location.href = url; return; }
-		w.opener = null;
-		w.location.href = url;
-	} catch (err) {
-		w?.close();
-		toast(err.message, true);
+// Order by last activation without moving an iframe: reparenting would disconnect it.
+const openSessions = new Set();
+const dashboardTitle = document.title;
+let currentSession = null;
+let returnFocus;
+
+// A nested viewport does not shrink automatically when the phone keyboard opens.
+window.visualViewport?.addEventListener("resize", () => {
+	const viewport = window.visualViewport;
+	const bottom = viewport.scale === 1 ? Math.max(0, innerHeight - viewport.height - viewport.offsetTop) : 0;
+	$("session-panes").style.setProperty("--keyboard", `${bottom}px`);
+});
+
+function showSession(tab) {
+	if (tab) {
+		if (!currentSession) returnFocus = document.activeElement;
+		openSessions.delete(tab);
+		openSessions.add(tab);
+		if (!history.state?.session) history.pushState({ session: true }, "");
 	}
+	currentSession = tab;
+	document.body.classList.toggle("in-session", !!tab);
+	document.querySelector("main").inert = !!tab;
+	$("session-strip").hidden = !openSessions.size;
+	$("session-home").hidden = !tab;
+	$("session-popout").hidden = !tab;
+	$("session-popout").disabled = !tab?.frame;
+	for (const item of openSessions) {
+		item.pane.inert = item !== tab;
+		item.button.setAttribute("aria-pressed", String(item === tab));
+		item.chip.classList.toggle("current", item === tab);
+	}
+	document.title = tab ? `${tab.button.title} · omp deck` : dashboardTitle;
+	if (tab) {
+		tab.button.focus({ preventScroll: true });
+		tab.chip.scrollIntoView({ block: "nearest", inline: "nearest" });
+	} else {
+		const target = returnFocus?.isConnected ? returnFocus : $("search");
+		target.focus({ preventScroll: true });
+	}
+}
+
+function goDashboard() {
+	if (history.state?.session) history.back();
+	else showSession(null);
+}
+$("session-home").onclick = goDashboard;
+$("session-popout").onclick = () => window.open(currentSession.frame.src, "_blank", "noopener,noreferrer");
+window.addEventListener("popstate", ev => {
+	const last = ev.state?.session && [...openSessions].at(-1);
+	showSession(last || null);
+});
+if (history.state?.session) history.replaceState(null, "");
+
+function hasDraft(tab) {
+	// Only inspect whether the guest has unsent input. Never copy it to dashboard storage.
+	const doc = tab.frame?.contentDocument;
+	return doc && [...doc.querySelectorAll("textarea, .ag-chat-input")].some(field => field.value.length);
+}
+
+function closeSession(tab) {
+	tab.request?.abort();
+	tab.chip.remove();
+	tab.pane.remove();
+	openSessions.delete(tab);
+	$("session-strip").hidden = !openSessions.size;
+	if (currentSession !== tab) return;
+	if (openSessions.size) showSession([...openSessions].at(-1));
+	else goDashboard();
+}
+
+function confirmDiscard(tab) {
+	return askAction(t("탭 닫기", "Close tab"), `${tab.button.title}\n` +
+		t("보내지 않은 메시지가 사라집니다. 서버 세션은 계속 실행됩니다.",
+			"Your unsent message will be discarded. The session will keep running."), { danger: true });
+}
+
+function labelSession(tab, host) {
+	const name = hostName(host);
+	const title = tab.access === "view" ? `${name} · ${t("보기 전용", "View only")}` : name;
+	tab.label.textContent = name;
+	tab.button.title = title;
+	tab.button.setAttribute("aria-label", title);
+	tab.close.setAttribute("aria-label", `${t("탭 닫기", "Close tab")}: ${title}`);
+	if (tab.frame) tab.frame.title = title;
+	if (currentSession === tab) document.title = `${title} · omp deck`;
+}
+
+async function connectSession(tab, host) {
+	const request = tab.request = new AbortController();
+	if (tab.frame) tab.frame.inert = true;
+	tab.notice.hidden = false;
+	tab.notice.replaceChildren(el("span", { class: "spinner" }), t("세션에 연결 중…", "Connecting to session…"));
+	try {
+		const link = await api(hostUrl(host, "link"), { body: { access: tab.access }, signal: request.signal });
+		if (request.signal.aborted) return;
+		const url = new URL(link.url);
+		if (!url.hash || !["https:", "http:"].includes(url.protocol)) throw new Error(t("접속 링크가 올바르지 않습니다", "Invalid session link"));
+		if (link.localOnly) toast(LOCAL_ONLY_WARNING, true);
+		// Use our guest, even through a reverse proxy. Only the fragment carries the relay and key.
+		const frame = el("iframe", { title: tab.button.title, src: `/join/${url.hash}`, referrerpolicy: "no-referrer",
+			onload: () => { if (tab.frame === frame) tab.notice.hidden = true; } });
+		tab.frame?.remove();
+		tab.frame = frame;
+		tab.host = host;
+		tab.generation = link.generation ?? host.generation;
+		tab.pane.append(frame);
+		if (tab === currentSession) $("session-popout").disabled = false;
+	} catch (err) {
+		if (request.signal.aborted) return;
+		if (tab.frame) tab.frame.inert = false;
+		tab.notice.replaceChildren(err.message, el("button", { onclick: () => connectSession(tab, tab.host) }, t("다시 시도", "Retry")));
+	} finally {
+		if (tab.request === request) tab.request = null;
+	}
+}
+
+function sessionHost(tab) {
+	return state.hosts.find(h => h.instanceId === tab.host.instanceId)
+		?? state.hosts.find(h => h.sessionId === tab.host.sessionId && h.node?.id === tab.host.node?.id);
+}
+
+// The guest handles temporary WebSocket outages. Only a replacement host/key needs a new link.
+function syncSessions() {
+	for (const tab of openSessions) {
+		const h = sessionHost(tab);
+		tab.chip.dataset.state = h ? hostState(h) : "error";
+		if (!h || tab.request) continue;
+		if (h.sessionName !== tab.host.sessionName) labelSession(tab, h);
+		const changed = tab.host.instanceId !== h.instanceId || tab.generation !== h.generation || tab.host.access !== h.access;
+		tab.host = h;
+		tab.generation = h.generation;
+		if (tab.access === "control" && h.access === "view") {
+			if (!changed) continue;
+			if (!hasDraft(tab)) closeSession(tab);
+			else {
+				tab.notice.replaceChildren(t("제어 권한이 종료됐습니다. 초안을 복사한 뒤 탭을 닫으세요.", "Control access ended. Copy your draft before closing the tab."));
+				tab.notice.hidden = false;
+			}
+			continue;
+		}
+		if (!changed) continue;
+		if (hasDraft(tab)) {
+			tab.notice.hidden = false;
+			tab.notice.replaceChildren(t("세션이 재시작됐습니다. 초안을 복사한 뒤 다시 연결하세요.", "Session restarted. Copy your draft before reconnecting."),
+				el("button", { onclick: () => connectSession(tab, h) }, t("다시 연결", "Reconnect")));
+		} else connectSession(tab, h);
+	}
+}
+
+async function openHost(h, access) {
+	for (const tab of openSessions) {
+		if (tab.access === access && sessionHost(tab)?.instanceId === h.instanceId) return showSession(tab);
+	}
+	if (openSessions.size >= 3) {
+		const oldest = [...openSessions].find(item => !hasDraft(item)) ?? openSessions.values().next().value;
+		if (hasDraft(oldest) && !await confirmDiscard(oldest)) return;
+		closeSession(oldest);
+	}
+	const label = el("span");
+	const button = el("button", { class: "ghost", onclick: () => showSession(tab) },
+		access === "view" ? icon("eye") : el("span", { class: "tab-dot" }), label);
+	const close = el("button", { class: "ghost", title: t("탭 닫기", "Close tab"), onclick: async () => {
+		if (!hasDraft(tab) || await confirmDiscard(tab)) closeSession(tab);
+	} }, "×");
+	const chip = el("div", { class: "session-tab", "data-state": hostState(h) }, button, close);
+	const notice = el("div", { class: "session-notice", role: "status" });
+	const pane = el("section", { class: "session-pane" }, notice);
+	const tab = { host: h, access, generation: h.generation, label, button, close, chip, pane, notice };
+	labelSession(tab, h);
+	$("session-tabs").append(chip);
+	$("session-panes").append(pane);
+	showSession(tab);
+	connectSession(tab, h);
 }
 
 async function copyLink(h) {
@@ -1555,7 +1755,7 @@ function hostRow(h) {
 			el("button", { class: "ghost sq", title: t("파일", "Files"), "aria-label": t("파일", "Files"), onclick: () => openDocs(h) }, icon("folder")),
 			el("button", { class: "ghost sq", title: t("세션 설정", "Session settings"), "aria-label": t("세션 설정", "Session settings"), onclick: () => openSettings(h) }, icon("sliders")),
 			!isView && el("button", { class: "ghost sq", title: t("보기 전용으로 열기", "Open view only"), "aria-label": t("보기", "View"), onclick: () => openHost(h, "view") }, icon("eye")),
-			el("button", { class: "join", onclick: () => openHost(h, isView ? "view" : "control") }, isView ? t("보기", "View") : t("접속", "Join"), icon("open")),
+			el("button", { class: "join", onclick: () => openHost(h, isView ? "view" : "control") }, isView ? t("보기", "View") : t("접속", "Join"), icon("chevron")),
 		),
 	);
 }
@@ -1649,6 +1849,10 @@ document.addEventListener("focusin", ev => {
 });
 document.addEventListener("keydown", ev => {
 	if (ev.defaultPrevented || ev.isComposing || document.querySelector("dialog[open]")) return;
+	if (currentSession) {
+		if (ev.key === "Escape") goDashboard();
+		return;
+	}
 	if (ev.key === "Escape") {
 		if (popup) closePopup(true);
 		else if ($("nav").classList.contains("expanded")) { toggleNav(false); $("menu").focus(); }
@@ -1780,6 +1984,7 @@ async function refresh() {
 		const { hosts, latestNotificationAt } = await api("/api/hosts");
 		if (latestNotificationAt !== notif.loadedLatest) loadNotifications().catch(() => {});
 		state.hosts = hosts;
+		syncSessions();
 		state.loaded = true;
 		state.lastOk = Date.now();
 		setBanner("");
@@ -3045,7 +3250,6 @@ function renderNotifList() {
 	$("notify-list").replaceChildren(...rows);
 }
 
-/** Runs inside the click, so the session window opens without the popup blocker. */
 function openNotificationItem(n) {
 	const h = notifHost(n);
 	if (!h) {
@@ -3058,23 +3262,10 @@ function openNotificationItem(n) {
 		return;
 	}
 	if (n.kind === "plan") toast(t("이 플랜은 이미 처리되었습니다. 세션을 엽니다", "This plan was already handled. Opening the session"));
+	notifyDialog.close();
 	openHost(h, h.access === "view" ? "view" : "control");
 }
 
-function flashCard(h) {
-	resetFilters();
-	const card = document.querySelector(`.card[data-sid="${CSS.escape(h.sessionId)}"]`);
-	if (!card) return;
-	card.scrollIntoView({ behavior: "smooth", block: "center" });
-	card.classList.remove("flash");
-	void card.offsetWidth;
-	card.classList.add("flash");
-}
-
-/**
- * Lands here from a push click (`/n/<id>` → `/?n=<id>`, or a message from the service worker):
- * a pending plan opens its review; anything else that cannot open a window by itself is explained.
- */
 async function handleNotificationLink(id) {
 	try {
 		await loadNotifications();
@@ -3087,16 +3278,8 @@ async function handleNotificationLink(id) {
 		toast(t("알림을 찾을 수 없습니다 (지워졌을 수 있습니다)", "Notification not found (it may have been cleared)"), true);
 		return;
 	}
-	const h = notifHost(n);
-	if (n.kind === "plan" && h?.planReview) {
-		openPlanReview(h);
-	} else if (!h) {
-		$("open-notify").click();
-		toast(t("이 세션은 이미 종료되었습니다", "This session has already ended"), true);
-	} else {
-		flashCard(h);
-		toast(n.kind === "plan" ? t("이 플랜은 이미 처리되었습니다", "This plan was already handled") : t("세션 카드에서 접속하세요", "Connect from the session card"));
-	}
+	if (!notifHost(n)) $("open-notify").click();
+	openNotificationItem(n);
 }
 
 async function enableNotify() {

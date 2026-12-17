@@ -875,7 +875,7 @@ async function startSession(c: Command): Promise<Result> {
 	return { ok: true, data: { tmux, cwd, created } };
 }
 
-async function handle(c: Command): Promise<Result> {
+async function handle(c: Command, syncedHosts: Host[]): Promise<Result> {
 	try {
 		if (c.type === "new") return await startSession(c);
 		if (c.type === "permissions") return { ok: true, data: await requestPermissions() };
@@ -893,7 +893,7 @@ async function handle(c: Command): Promise<Result> {
 			void updateOmp(c.version, "대시보드에서 요청");
 			return { ok: true };
 		}
-		const hosts = await listHosts();
+		const hosts = c.type === "link" ? syncedHosts : await listHosts();
 		// A session restarted since the command was queued keeps its session id, not its instance id.
 		const host = hosts.find(h => h.instanceId === c.instanceId) ?? (typeof c.sessionId === "string" ? hosts.find(h => h.sessionId === c.sessionId) : undefined);
 		if (!host) return { ok: false, error: "세션을 찾을 수 없습니다" };
@@ -1350,7 +1350,7 @@ async function main() {
 			if (!res.ok) throw new Error(`대시보드 응답 ${res.status}`);
 			const { commands = [], target } = (await res.json()) as { commands?: Command[]; target?: Target };
 			for (const c of commands) {
-				void handle(c).then(r => {
+				void handle(c, hosts).then(r => {
 					results.push({ id: c.id, ...r });
 					wake?.();
 				});

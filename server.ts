@@ -476,14 +476,21 @@ async function collabLink(instanceId: string, access: "control" | "view") {
 	return { ...publicLink(res.url), access: res.access, generation: res.generation };
 }
 
-async function createLink(instanceId: string, req: Request): Promise<Response> {
+async function createLink(instanceId: string, req: Request, sid: string | null): Promise<Response> {
 	const body = await readJsonBody(req);
 	const access = body.access ?? "control";
 	if (access !== "control" && access !== "view") {
 		return json({ error: "access는 control 또는 view여야 합니다" }, 400);
 	}
-	const link = await collabLink(instanceId, access);
-	return json({ url: link.url, localOnly: link.localOnly, access: link.access, generation: link.generation });
+	// Normal joins need one CLI call. Only a stale card needs a fresh host lookup.
+	try {
+		return json(await collabLink(instanceId, access));
+	} catch (err) {
+		if (!(err instanceof OmpError && err.status === 404 && sid && SESSION_ID_RE.test(sid))) throw err;
+		const host = (await listHosts()).find(h => h.sessionId === sid);
+		if (!host || host.instanceId === instanceId) throw err;
+		return json(await collabLink(host.instanceId, access));
+	}
 }
 
 /** A join link for a local or remote host; a remote one comes from the agent on that computer. */
@@ -3178,6 +3185,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			const sid = url.searchParams.get("sid");
 			const remote = remoteHost(instanceId, sid);
 			if (remote) return await remoteHostAction(remote as unknown as Host & { node: { id: string } }, m[2]!, req, url);
+			if (m[2] === "link") return await createLink(instanceId, req, sid);
 			if (m[2] === "model-rules" || (sid && SESSION_ID_RE.test(sid))) {
 				const hosts = await listHosts();
 				const host = hosts.find(h => h.instanceId === instanceId)
@@ -3194,7 +3202,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			if (m[2] === "upload") return await uploadToHost(instanceId, req, url);
 			if (m[2] === "settings") return await changeSettings(instanceId, req);
 			if (m[2] === "plan-review") return method === "GET" ? await planReviewForHost(instanceId) : await answerPlanReview(instanceId, req);
-			return m[2] === "link" ? await createLink(instanceId, req) : await stopHost(instanceId);
+			return await stopHost(instanceId);
 		}
 	} catch (err) {
 		return errorResponse(err);
