@@ -49,6 +49,7 @@ apply();
 	--warn: light-dark(#a55804, #ffbd65);
 	--err: light-dark(#c62e46, #ff94a1);
 	--radius: 16px;
+	--strip-height: 54px;
 	--shadow: 0 2px 5px #13265306, 0 1px 2px #13265304;
 	--shadow-lg: 0 18px 62px -12px light-dark(#0f214c44, #000b);
 	--gutter: max(clamp(20px, 4vw, 68px), env(safe-area-inset-left), env(safe-area-inset-right));
@@ -140,7 +141,6 @@ main { width: calc(100% - 2 * var(--gutter)); padding: 30px 0 calc(5rem + env(sa
 .u-meter.warn { --meter: var(--warn); }
 .u-meter.bad { --meter: var(--err); }
 .u-meter:is(.warn,.bad) .u-pct { color: var(--meter); }
-#usage-toggle { display: none; }
 .toolbar { margin: 26px 0 16px; gap: 12px; flex-wrap: wrap; }
 .stats { gap: 5px; margin-right: auto; }
 .stat { gap: 7px; font-size: 14px; color: var(--muted); border-color: transparent; background: none; padding: 0 12px; }
@@ -260,7 +260,7 @@ main { width: calc(100% - 2 * var(--gutter)); padding: 30px 0 calc(5rem + env(sa
 
 /* Keep inactive guests laid out at the same size: the transcript virtualizes its rows. */
 #session-strip, #session-tabs, .session-tab { display: flex; align-items: center; gap: 6px; min-width: 0; }
-#session-strip { max-width: 1380px; margin: auto; height: 54px; font-size: 13px; }
+#session-strip { max-width: 1380px; margin: auto; height: var(--strip-height); font-size: 13px; }
 #session-strip > button { flex: none; padding-inline: 10px; color: var(--muted); }
 #session-tabs { flex: 1; overflow-x: auto; scrollbar-width: none; padding: 3px; }
 .session-tab { gap: 0; min-width: min(150px, 62%); max-width: 290px; background: var(--surface); border-radius: 10px; color: var(--muted); }
@@ -278,7 +278,7 @@ body.in-session .topbar { position: fixed; inset: 0 0 auto; padding-inline: max(
 body.in-session .topbar-inner { display: none; }
 html:has(body.in-session) { overflow: hidden; }
 .session-pane {
-	position: fixed; z-index: 4; inset: calc(55px + env(safe-area-inset-top)) 0 var(--keyboard, 0px);
+	position: fixed; z-index: 4; inset: calc(var(--strip-height) + 1px + env(safe-area-inset-top)) 0 var(--keyboard, 0px);
 	display: flex; flex-direction: column; background: var(--bg); padding-bottom: env(safe-area-inset-bottom);
 }
 .session-pane[inert] { visibility: hidden; pointer-events: none; }
@@ -290,7 +290,6 @@ html:has(body.in-session) { overflow: hidden; }
 	#session-strip > button { padding-inline: 8px; }
 	#session-strip > button span { display: none; }
 	.session-tab { min-width: min(150px, max(110px, 50% - 3px)); max-width: 210px; }
-	.session-tab button { min-height: 42px; }
 }
 
 /* ---------- banner & toasts ---------- */
@@ -641,37 +640,46 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 @media (max-width: 1100px) {
 	:root { --gutter: max(20px, env(safe-area-inset-left), env(safe-area-inset-right)); }
 	.nav { gap: 16px; }
-	.usage-chip { padding: 16px; }
-	.u-meters { gap: 12px; }
 	.stat { padding-inline: 8px; }
 }
 @media (max-width: 1120px) {
 	#menu { position: relative; display: inline-flex; margin-left: -6px; }
 	#menu:has(~ .nav .has-update)::after { content: ""; position: absolute; top: 9px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: #f59e22; }
 	#open-update.has-update::after { top: calc(50% - 4px); right: 16px; }
-	.topbar-inner { min-height: 58px; gap: 8px; }
+	:root { --strip-height: 42px; }
+	.topbar-inner { min-height: 44px; gap: 6px; }
+	#session-strip button { min-height: 36px; padding-block: 0; }
+	#session-tabs { padding-block: 2px; }
+	.brand { font-size: 17px; gap: 6px; }
+	.brand img { width: 25px; height: 25px; }
 	.nav { display: none; position: absolute; inset: 100% var(--gutter) auto; max-width: 300px; padding: 6px; background: var(--card); box-shadow: var(--shadow-lg); border-radius: 13px; border: 1px solid var(--border); }
 	.nav.expanded { display: flex; flex-direction: column; gap: 0; }
 	.nav button { justify-content: flex-start; gap: 12px; padding-inline: 16px; border-radius: 9px; min-height: 46px; }
 	.nav button.ghost[aria-current] { background: var(--accent-soft); }
 	.nav button[aria-current]::before { display: none; }
-	#usage-toggle { width: 100%; justify-content: space-between; color: var(--muted); padding: 0 14px; font-size: 13px; display: flex; }
-	#usage-toggle[aria-expanded=false] + .usage { display: none; }
-	#usage-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
-	.usage { margin-top: 8px; grid-template-columns: 1fr; }
-	.usage-chip { display: flex; align-items: center; gap: 16px; }
-	.u-name { flex-wrap: wrap; width: 30%; gap: 4px; }
-	.u-acct { flex-basis: 100%; }
-	.u-meters { flex: 1; margin: 0; }
-	.toolbar { margin: 16px 0; }
+	main { padding-top: 10px; }
+	.section-head { margin-bottom: 9px; }
+	.section-title { font-size: 20px; gap: 6px; }
+	.count { font-size: 13px; padding: 1px 7px; }
+	.section-head button { min-height: 36px; height: 36px; padding-inline: 11px; font-size: 13px; }
+	.section-head svg.i { width: 16px; height: 16px; }
+	.usage { grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); border-radius: 11px; }
+	.usage-chip { display: grid; grid-template-columns: clamp(74px, 25%, 150px) 1fr; align-items: center; gap: 10px; padding: 5px 10px; line-height: 1.2; }
+	.u-name { flex-wrap: wrap; gap: 2px 4px; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+	.u-name svg.i { width: 14px; height: 14px; }
+	.u-acct { flex-basis: 100%; font-size: 11px; }
+	.u-meters { margin: 0; gap: 6px 10px; min-width: 0; flex-wrap: wrap; }
+	.u-meter { flex: 1 1 auto; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 4px; font-variant-numeric: tabular-nums; }
+	.u-meter > :first-child { overflow-wrap: anywhere; }
+	.u-bar { height: 3px; }
+	.u-reset { line-height: 1.1; }
+	.toolbar { margin: 9px 0; gap: 6px 9px; }
 	.stats { width: 100%; order: 3; flex-wrap: wrap; }
 	.session-search { flex: 1; }
 	.hosts { gap: 12px; }
 }
 @media (max-width: 765px) {
 	.hosts { grid-template-columns: minmax(0,1fr); }
-	.brand { font-size: 19px; gap: 7px; }
-	.brand img { width: 29px; height: 29px; }
 	#refreshed { font-size: 0; gap: 0; margin-right: 6px; }
 	.card { padding: 16px 16px 12px; }
 	.actions .sq { width: 40px; min-height: 40px; }
@@ -685,23 +693,19 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	:root { font-size: 15px; --gutter: max(14px, env(safe-area-inset-left), env(safe-area-inset-right)); }
 	input, textarea, select, .session-search input, #db-filter { font-size: 16px; }
 	button { min-height: 42px; }
-	main { padding-top: 18px; }
-	.section-head { gap: 7px; margin-bottom: 14px; }
-	.section-title { font-size: 22px; gap: 6px; }
-	.section-head button { padding-inline: 11px; font-size: 13px; }
+	.section-head { gap: 6px; }
 	.tools { gap: 0; margin-right: -6px; }
-	.usage-chip { display: block; }
-	.u-name { width: 100%; flex-wrap: nowrap; gap: 8px; }
-	.u-acct { flex: 1; min-width: 0; }
-	.u-meters { margin-top: 10px; gap: 9px; }
-	.u-reset { font-size: 10px; }
-	.toolbar { margin: 12px 0; gap: 9px; }
-	.session-search input { height: 43px; }
+	.usage-chip { gap: 7px; padding: 5px 8px; }
+	.u-meters { column-gap: 8px; }
+	.u-meter { font-size: 11px; column-gap: 3px; }
+	.u-pct { font-size: 12px; line-height: 1.1; }
+	.session-search input { height: 38px; padding-block: 0; }
 	.session-search kbd { display: none; }
-	.view-switch button { min-height: 35px; width: 38px; }
-	.stat { min-height: 38px; padding-inline: 7px; font-size: 13px; gap: 5px; }
+	.view-switch button { min-height: 30px; width: 38px; }
+	.stat { min-height: 34px; padding-inline: 7px; font-size: 13px; gap: 5px; flex: none; }
 	.stat b { font-size: 12px; }
-	.stats { gap: 2px; }
+	.stats { gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+	.stats button:focus-visible { outline-offset: -2px; }
 	.card-title { font-size: 16px; }
 	.actions { gap: 1px; }
 	.actions .time { gap: 4px; }
@@ -750,8 +754,8 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 @media (max-width: 410px) {
 	.stat { padding-inline: 5px; gap: 4px; }
 	.stat .d, .stat svg.i { display: none; }
-	.u-meters { flex-wrap: wrap; }
-	.u-meter { flex-basis: 72px; }
+	.u-meters { column-gap: 6px; }
+	.u-reset .remaining { position: absolute; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 400px) {
 	:lang(en) .section-head button { gap: 4px; padding-inline: 8px; }
@@ -775,11 +779,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	.doc-head #doc-title { font-size: 14px; }
 	.session-search input { padding-left: 34px; padding-right: 10px; }
 	.stat { font-size: 12px; padding-inline: 4px; }
-	.u-meter { flex-basis: 100%; display: flex; align-items: center; gap: 10px; }
-	.u-meter > :first-child { width: 60px; }
-	.u-pct { width: 32px; text-align: right; }
-	.u-bar { flex: 1; }
-	.u-reset { width: 90px; }
+	.usage-chip { padding-inline: 6px; gap: 5px; }
 }
 </style>
 </head>
@@ -869,7 +869,6 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<button type="button" class="primary" id="open-new"><svg class="i"><use href="#i-plus"/></svg>새 세션</button>
 	</div>
 	<section id="limits" aria-label="계정별 사용량" hidden>
-		<button id="usage-toggle" aria-expanded="false" aria-controls="usage">계정별 사용량<svg class="i"><use href="#i-chevron"/></svg></button>
 		<div class="usage" id="usage"></div>
 	</section>
 	<div class="toolbar">
@@ -1835,10 +1834,6 @@ function toggleNav(open) {
 	$("nav").classList.toggle("expanded", open);
 }
 $("menu").onclick = () => toggleNav(!$("nav").classList.contains("expanded"));
-$("usage-toggle").onclick = ev => {
-	const b = ev.currentTarget;
-	b.setAttribute("aria-expanded", String(b.getAttribute("aria-expanded") !== "true"));
-};
 document.addEventListener("click", ev => {
 	if (!ev.target.closest("#menu")) toggleNav(false);
 	if (popup && !popup.button.contains(ev.target) && !popup.panel.contains(ev.target)) closePopup();
@@ -1956,7 +1951,7 @@ function usageMeter(l) {
 		el("span", {}, l.label),
 		el("span", { class: "u-pct" }, `${pct}%`),
 		el("span", { class: "u-bar" }, el("i", { style: `width:${Math.min(100, Math.max(pct, 0))}%` })),
-		left !== null && el("span", { class: "u-reset" }, (en ? `${shortUntil(left)} left` : `${shortUntil(left)} 남음`)));
+		left !== null && el("span", { class: "u-reset" }, shortUntil(left), el("span", { class: "remaining" }, t(" 남음", " left"))));
 }
 
 async function loadUsage() {

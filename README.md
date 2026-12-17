@@ -13,7 +13,7 @@ The dashboard includes its own collaboration relay and browser client. It opens 
 - **Find a session.** Press `/` to search by title, directory, model, or account. Combine search with filters for running, idle, needs attention, disconnected, or remote sessions. Press `Esc` in the search box to reset.
 - **Join or observe.** Use **Join** for control or the eye icon for read-only access. The **…** menu lets you rename a session, copy a link, folder path, or tmux command, and end a session.
 - **Switch without rejoining.** Use the dashboard button or Back to return to the list. Up to three tabs stay connected with their scroll positions and drafts intact. Control and read-only tabs are separate. A fourth tab replaces the least recently used tab without a draft, asking first if all three have drafts. Closing a tab does not stop the session. Reloading the page clears tabs and drafts.
-- **Track usage.** Compare each account’s usage against its limits and see when they reset. On mobile, expand **Account usage**.
+- **Track usage.** Compare each account’s usage and time to reset at a glance, including on mobile.
 - **Resume work.** Reopen a saved conversation with **Resume**. Card or list view and the system, light, or dark theme are saved in your browser.
 
 | Desktop list view | Mobile dashboard |
