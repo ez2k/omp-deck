@@ -944,7 +944,7 @@ async function changeSettings(instanceId: string, req: Request): Promise<Respons
 	if (!Object.keys(change).length && !compactNow && plan === undefined) return json({ error: "바꿀 항목을 고르세요" }, 400);
 	const activity = activityOf(host);
 	const control = activity?.control ?? 0;
-	if ((change.approval !== undefined || plan !== undefined || compactNow) && goals.busy(host)) {
+	if ((plan !== undefined || compactNow) && goals.busy(host)) {
 		return json({ error: "먼저 자율 목표를 일시정지하세요. / Pause the autonomous goal first." }, 409);
 	}
 	if (plan !== undefined && (control < 4 || activity?.settings?.plan == null)) {
@@ -3098,7 +3098,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 						accountChoice: bg?.chosen ?? {},
 						settings: bg?.settings ?? null,
 						prefs: prefsOf(h.sessionId),
-						autonomy: goals.info(h),
+						autonomy: { ...goals.info(h), legacyApproval: bg?.control === 5 },
 						restartable: canRestart(h),
 						lastActiveAt: lastActive[h.sessionId] ?? h.startedAt,
 					};

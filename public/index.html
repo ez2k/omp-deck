@@ -1386,8 +1386,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 				<li>목표는 세션의 omp 네이티브 Goal 모드로 실행되므로 세션이 켜져 있어야 진행됩니다.</li>
 				<li>예산은 턴이 끝날 때 확인하므로 한 턴이 토큰·시간 한도를 넘을 수 있습니다.</li>
 				<li>비용은 메인 어시스턴트 사용량으로 계산한 추정치입니다. 서브에이전트 등은 빠질 수 있습니다.</li>
-				<li>목표를 실행하는 동안 승인 방식은 최소 ‘명령 실행 전 승인’이 됩니다. 이미 더 엄격하게 설정했다면 그대로 유지됩니다.</li>
-				<li>기존 세션에서 이미 허용한 권한은 남을 수 있습니다. 별도 세션을 권장합니다. bash.patterns 자동 허용 규칙이 있으면 시작하지 않습니다.</li>
+				<li>자율 목표도 세션의 ‘도구 실행 승인’ 설정을 따릅니다. ‘모두 자동 실행’이어도 도구별 승인·거부 규칙은 유지됩니다.</li>
 				<li>승인 요청, 진행 상황, 결과 보고는 기존 알림(푸시·텔레그램)으로 받습니다.</li>
 				<li>이 기능이 생기기 전에 시작된 세션은 다시 시작해야 목표를 실행합니다. 그동안 대기열은 보존됩니다.</li>
 			</ul>
@@ -3404,7 +3403,7 @@ function renderAutonomy() {
 
 	// Status banner: loading, failure, or a session that can't run goals yet. Rebuilt only when it changes.
 	const stateBox = $("autonomy-state");
-	const stateKey = JSON.stringify([!!snap, snap?.supported, auto.error, !!snap && !!auto.error, h.restartable, h.busy, h.relayConnected]);
+	const stateKey = JSON.stringify([!!snap, snap?.supported, auto.error, !!snap && !!auto.error, h.restartable, h.busy, h.relayConnected, h.autonomy?.legacyApproval]);
 	if (auto.keys.state !== stateKey) {
 		auto.keys.state = stateKey;
 		stateBox.className = "auto-state";
@@ -3417,11 +3416,14 @@ function renderAutonomy() {
 		} else if (h.access === "view") {
 			stateBox.classList.add("warn");
 			stateBox.replaceChildren(el("p", {}, t("보기 전용 세션입니다. 목표는 제어 가능한 세션에서 실행하세요.", "This session is read-only. Use a controllable session to run goals.")));
-		} else if (!snap.supported) {
+		} else if (!snap.supported || h.autonomy?.legacyApproval) {
 			stateBox.classList.add("warn");
 			stateBox.replaceChildren(
-				el("p", {}, t("자율 목표 확장의 응답을 기다리고 있습니다. 기존 세션은 한 번 재시작해야 합니다. 추가한 목표는 대기열에 보관됩니다.",
-					"Waiting for the goal extension. Older sessions need one restart. You can add goals now; they stay in the queue.")),
+				el("p", {}, h.autonomy?.legacyApproval
+					? t("이전 확장은 자율 실행 시 명령 승인을 강제합니다. 목표를 일시정지하고 세션을 재시작하면 세션의 승인 설정을 따릅니다.",
+						"The old extension requires command approval during goals. Pause the goal and restart the session to use its approval settings.")
+					: t("자율 목표 확장의 응답을 기다리고 있습니다. 기존 세션은 한 번 재시작해야 합니다. 추가한 목표는 대기열에 보관됩니다.",
+						"Waiting for the goal extension. Older sessions need one restart. You can add goals now; they stay in the queue.")),
 				h.restartable
 					? el("button", { type: "button", disabled: h.busy !== false, title: h.busy !== false ? t("작업이 끝난 뒤 다시 시작할 수 있습니다", "Restart once the current work finishes") : null,
 						onclick: () => restartForAutonomy(h) }, icon("refresh"), t("세션 재시작", "Restart session"))

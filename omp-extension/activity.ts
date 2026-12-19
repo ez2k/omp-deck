@@ -7,7 +7,7 @@
  * - Applies the dashboard's model / thinking-level changes (`/model <id>` in the TUI only opens a
  *   picker, and collab guests cannot run it), long-polling omp-web for them.
  * - Runs the dashboard's autonomous jobs one at a time through omp's native goal mode: starts,
- *   resumes, pauses and drops the goal, holds commands to approval meanwhile, enforces the job's
+ *   resumes, pauses and drops the goal, relays the session's approval requests, enforces the job's
  *   token, time and cost limits itself and reports the run's progress with the activity.
  *
  * Talks only to omp-web on loopback, authenticated with the token omp-web writes to data/internal-token.
@@ -22,7 +22,7 @@ const HEARTBEAT_MS = 15_000;
 const CONTROL_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
 /** Bumped when the dashboard gains a control this extension can carry out. */
-const CONTROL_VERSION = 5; // 1: model/thinking, 2: + account choice, 3: + prompts from the dashboard bot, 4: + settings, compact, 5: + autonomy
+const CONTROL_VERSION = 6; // 1: model/thinking, 2: accounts, 3: prompts, 4: settings, 5: autonomy, 6: goals inherit approvals
 /** This omp process (subagents included) as one screen user. */
 const SCREEN_KEY = crypto.randomUUID();
 /** How long a computer-tool call waits for another session to finish with the screen, and how often it asks. */
@@ -39,10 +39,6 @@ const AUTONOMY_WRAPUP_MS = 120_000;
 const AUTONOMY_TEXT_MAX = 1_500;
 /** What a resumed goal's first turn is told (the goal's own prompt carries the objective and budget). */
 const RESUME_PROMPT = "Resume the paused goal and keep working until it is complete.";
-/** Approval modes from most permissive; an unknown mode counts as strict. Commands ask from `write` on. */
-const APPROVAL_RANK: Record<string, number> = { yolo: 0, write: 1, "always-ask-cached": 2, "always-ask": 3 };
-const COMMANDS_ASK = 1;
-const approvalRank = (mode: string) => APPROVAL_RANK[mode] ?? 3;
 
 function readConfig(): { base: string; token: string } | null {
 	try {
@@ -188,9 +184,6 @@ interface SettingHandle {
 const SETTING_DEFS = {
 	approval: { id: "tools.approvalMode", type: "enum", values: ["always-ask", "always-ask-cached", "write", "yolo"], default: "yolo" },
 	compaction: { id: "compaction.enabled", type: "boolean", default: true },
-	/** Per-tool policies (`allow` / `prompt` / `deny`), honoured in every approval mode. */
-	policies: { id: "tools.approval", type: "record", default: {} },
-	patterns: { id: "bash.patterns", type: "array", default: [] },
 } as const;
 
 /** Per-session settings the dashboard sets (omp-web saves them and hands them back at every start). */
@@ -332,8 +325,6 @@ export default function sessionBridge(pi: Pi): void {
 						settings,
 						approval: new Setting({ ...SETTING_DEFS.approval }),
 						compaction: new Setting({ ...SETTING_DEFS.compaction }),
-						policies: new Setting({ ...SETTING_DEFS.policies }),
-						patterns: new Setting({ ...SETTING_DEFS.patterns }),
 					}
 				: null;
 		} catch {
@@ -357,10 +348,6 @@ export default function sessionBridge(pi: Pi): void {
 
 	/** The dashboard job running through this session's goal, kept with its outcome until the next job. */
 	let run: Run | null = null;
-	/** Approval mode to put back once the running job stops (it held commands to approval meanwhile). */
-	let approvalRestore: string | null = null;
-	/** Per-tool policies to put back: a running job sets aside every `allow`, which outranks the mode. */
-	let policiesRestore: Record<string, unknown> | null = null;
 	/** One of our own goal transitions is under way: its `goal_updated` events are not the user's doing. */
 	let transitioning = false;
 	/** Orders activity reports and control results, so omp-web can drop one that arrives late. */
@@ -373,61 +360,12 @@ export default function sessionBridge(pi: Pi): void {
 		return next;
 	};
 
-	/**
-	 * Holds commands to approval for a running job: at least `write` (asks before commands), and no
-	 * per-tool `allow`. Setting layers merge per key, so an `allow` is overridden with "", which names
-	 * no policy and leaves the call to the mode. Returns why that failed, or null.
-	 */
-	const enforceApproval = (): string | null => {
-		const h = settingHandles();
-		if (!h) return "이 omp 버전에서는 명령 승인을 강제할 수 없습니다";
-		// A shell allow rule outranks both the mode and per-tool prompts. Never replace the
-		// user's ordered rules with a wildcard prompt: that could override an existing deny.
-		const patterns = h.patterns.get(h.settings) as { approval?: string }[] | undefined;
-		if (patterns?.some(rule => rule?.approval?.toLowerCase() === "allow")) {
-			return "bash.patterns에 자동 허용 규칙이 있어 시작할 수 없습니다. / Remove shell allow rules before running goals.";
-		}
-		const current = String(h.approval.get(h.settings) ?? "yolo");
-		if (approvalRank(current) < COMMANDS_ASK) {
-			approvalRestore ??= current;
-			h.approval.override(h.settings, "write");
-		}
-		const isAllow = (value: unknown) => String(value).trim().toLowerCase() === "allow";
-		const policies = (h.policies.get(h.settings) ?? {}) as Record<string, unknown>;
-		const allowed = Object.keys(policies).filter(tool => isAllow(policies[tool]));
-		if (!allowed.length) return null;
-		policiesRestore ??= policies;
-		h.policies.override(h.settings, { ...policies, ...Object.fromEntries(allowed.map(tool => [tool, ""])) });
-		const after = (h.policies.get(h.settings) ?? {}) as Record<string, unknown>;
-		return allowed.some(tool => isAllow(after[tool])) ? `도구별 자동 허용(tools.approval: ${allowed.join(", ")})을 끌 수 없어 명령 승인을 지킬 수 없습니다` : null;
-	};
-	const restoreApproval = () => {
-		const h = settingHandles();
-		if (!h) return;
-		if (approvalRestore !== null) h.approval.override(h.settings, approvalRestore);
-		if (policiesRestore !== null) h.policies.override(h.settings, policiesRestore);
-		approvalRestore = null;
-		policiesRestore = null;
-	};
-
-	/**
-	 * `saved`: the session's stored choice, re-applied at start. A running job keeps commands asking:
-	 * the dashboard cannot weaken that meanwhile, and a saved weaker mode waits until the job stops.
-	 */
-	const applySettings = (v: SessionSettings, source: "control" | "saved"): string | null => {
+	// A goal uses the same live approval policy as a manual turn. Only session settings change it.
+	const applySettings = (v: SessionSettings): string | null => {
 		const h = settingHandles();
 		if (!h || !pi.setServiceTier) return "이 omp 버전에서는 세션 설정을 바꿀 수 없습니다";
-		let approval = v.approval;
-		if (approval !== undefined && run?.status === "running") {
-			if (approvalRank(approval) >= COMMANDS_ASK) approvalRestore = null;
-			else if (source === "control") return "자동 작업이 도는 동안에는 명령 승인을 끌 수 없습니다";
-			else {
-				approvalRestore = approval;
-				approval = undefined;
-			}
-		}
 		if (v.fast !== undefined) for (const family of FAST_FAMILIES) pi.setServiceTier(family, v.fast ? "priority" : undefined);
-		if (approval !== undefined) h.approval.override(h.settings, approval);
+		if (v.approval !== undefined) h.approval.override(h.settings, v.approval);
 		if (v.compaction !== undefined) h.compaction.override(h.settings, v.compaction);
 		return null;
 	};
@@ -455,10 +393,7 @@ export default function sessionBridge(pi: Pi): void {
 
 	let mainCtx: Ctx | null = null;
 	const setStatus = (r: Run, status: RunStatus, note: string) => {
-		if (r.status === "running" && status !== "running") {
-			r.carried = runCost(r);
-			restoreApproval();
-		}
+		if (r.status === "running" && status !== "running") r.carried = runCost(r);
 		r.status = status;
 		r.note = note;
 		last = "";
@@ -567,10 +502,6 @@ export default function sessionBridge(pi: Pi): void {
 		if (!(a.seconds > 0)) return "남은 시간이 없습니다";
 		if (!(a.maxCost >= 0)) return "비용 한도가 올바르지 않습니다";
 		if (ctx.isIdle?.() === false) return "세션이 작업 중입니다. 쉬고 있을 때 다시 시도하세요";
-		// These flags let every call through whatever the approval setting says.
-		if (process.argv.some(arg => arg === "--auto-approve" || arg === "--yolo")) {
-			return "--auto-approve로 실행된 세션이라 명령 승인을 지킬 수 없습니다";
-		}
 		const price = ctx.model?.cost;
 		if (a.maxCost > 0 && !((price?.input ?? 0) > 0 || (price?.output ?? 0) > 0)) {
 			return "가격 정보가 없는 모델이라 비용 한도를 지킬 수 없습니다";
@@ -611,11 +542,6 @@ export default function sessionBridge(pi: Pi): void {
 					if (error) return error;
 					const previous = run;
 					const r = newRun(runId, objective);
-					const held = enforceApproval();
-					if (held) {
-						restoreApproval();
-						return held;
-					}
 					beginStretch(r, a);
 					run = r;
 					transitioning = true;
@@ -624,7 +550,6 @@ export default function sessionBridge(pi: Pi): void {
 						.finally(() => (transitioning = false));
 					if (!result.ok) {
 						run = previous;
-						restoreApproval();
 						return modeError(result);
 					}
 					kick(r, objective);
@@ -639,11 +564,6 @@ export default function sessionBridge(pi: Pi): void {
 					const previous = run;
 					const r = mine ?? newRun(runId, objective);
 					const before = { ...r };
-					const held = enforceApproval();
-					if (held) {
-						restoreApproval();
-						return held;
-					}
 					beginStretch(r, a);
 					run = r;
 					transitioning = true;
@@ -651,7 +571,6 @@ export default function sessionBridge(pi: Pi): void {
 					if (!result.ok) {
 						Object.assign(r, before);
 						run = previous;
-						restoreApproval();
 						return modeError(result);
 					}
 					kick(r, RESUME_PROMPT);
@@ -700,12 +619,6 @@ export default function sessionBridge(pi: Pi): void {
 			if (await settle(ctx, r, "drop")) r.dropPending = true;
 		}
 		if (r.status !== "running") return;
-		// Someone loosened approvals meanwhile: tighten again, or stop when that cannot hold.
-		const held = enforceApproval();
-		if (held) {
-			await stopRun(ctx, r, "paused", held);
-			return;
-		}
 		const now = Date.now();
 		if (r.costCap > 0 && spend.unpriced > r.unpricedMark) {
 			await stopRun(ctx, r, "limited", "가격을 알 수 없는 응답이 있어 비용 한도를 지킬 수 없습니다");
@@ -813,7 +726,7 @@ export default function sessionBridge(pi: Pi): void {
 			}
 		}
 		if (c.settings) {
-			const error = applySettings(c.settings, "control");
+			const error = applySettings(c.settings);
 			if (error) return { ok: false, error };
 		}
 		if (c.plan !== undefined) {
@@ -869,7 +782,6 @@ export default function sessionBridge(pi: Pi): void {
 		last = "";
 		chosen = {};
 		// A job belongs to the session it ran in.
-		if (run?.status === "running") restoreApproval();
 		run = null;
 		mainCtx = ctx;
 		approvalsChanged = () => {
@@ -893,9 +805,9 @@ export default function sessionBridge(pi: Pi): void {
 			const saved = await call(`/internal/session-settings?${q}`);
 			const settings = saved?.ok ? ((await saved.json().catch(() => null)) as { settings?: SessionSettings } | null)?.settings : null;
 			if (gen !== generation) return;
-			if (settings && Object.keys(settings).length) applySettings(settings, "saved");
+			if (settings && Object.keys(settings).length) applySettings(settings);
 			void report(ctx);
-			// Controls only after the saved settings: a job's approval hold is never undone by them.
+			// Apply the saved policy before accepting the first goal.
 			void controlLoop(ctx, gen);
 		})();
 	});

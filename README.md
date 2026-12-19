@@ -52,8 +52,8 @@ Open **Goals** on a session card, add an objective and acceptance criteria, then
 - **Completed** means omp reported success. The dashboard does not independently verify the acceptance criteria. Denying a command blocks that call only. Use **Cancel** to stop the entire goal and its schedule.
 - Hourly, daily and weekly schedules repeat after reported success and skip missed slots. Switching autonomy off pauses the current goal; turn it on and press **Resume** to continue.
 - Up to three retries share the same token, active time and estimated USD limits. A turn can exceed a limit. Cost is an estimate based on reported usage, not a billing cap.
-- Use a dedicated session: previous session grants may still apply. Sessions with `--auto-approve`, `--yolo` or `bash.patterns` allow rules cannot start goals.
-- Review command requests before granting one-time approval. Some requests must be answered in the session itself. With session notifications on, starts, progress, approval requests and results also go to a linked Telegram chat. Result summaries can contain project information.
+- Goals follow **Session settings → Tool approvals**. **Allow all tools** runs ordinary commands without prompting. Explicit per-tool prompts and denials still apply. Changes during a goal affect subsequent calls, not requests already awaiting a decision.
+- Some requests must be answered in the session itself. With session notifications on, starts, progress, approval requests and results also go to a linked Telegram chat. Result summaries can contain project information.
 
 ### Browse files and upload assets
 

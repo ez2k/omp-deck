@@ -79,8 +79,7 @@ if (en) {
 		"목표는 세션의 omp 네이티브 Goal 모드로 실행되므로 세션이 켜져 있어야 진행됩니다.": "Goals run in the session's native omp Goal mode, so the session must be running for them to progress.",
 		"예산은 턴이 끝날 때 확인하므로 한 턴이 토큰·시간 한도를 넘을 수 있습니다.": "Budgets are checked between turns, so a single turn can go over the token or time limit.",
 		"비용은 메인 어시스턴트 사용량으로 계산한 추정치입니다. 서브에이전트 등은 빠질 수 있습니다.": "Cost is an estimate from the main assistant's usage. Subagents and similar work may not be included.",
-		"목표를 실행하는 동안 승인 방식은 최소 ‘명령 실행 전 승인’이 됩니다. 이미 더 엄격하게 설정했다면 그대로 유지됩니다.": "While a goal runs, tool approval is at least “Ask before running commands”. A stricter setting you chose is kept.",
-		"기존 세션에서 이미 허용한 권한은 남을 수 있습니다. 별도 세션을 권장합니다. bash.patterns 자동 허용 규칙이 있으면 시작하지 않습니다.": "Previous session grants may still apply. Use a dedicated session. Goals cannot start with bash.patterns allow rules.",
+		"자율 목표도 세션의 ‘도구 실행 승인’ 설정을 따릅니다. ‘모두 자동 실행’이어도 도구별 승인·거부 규칙은 유지됩니다.": "Goals use the session’s Tool approvals setting. Even with Allow all tools, explicit per-tool prompts and denials still apply.",
 		"승인 요청, 진행 상황, 결과 보고는 기존 알림(푸시·텔레그램)으로 받습니다.": "Approval requests, progress and results arrive through your existing push and Telegram notifications.",
 		"이 기능이 생기기 전에 시작된 세션은 다시 시작해야 목표를 실행합니다. 그동안 대기열은 보존됩니다.": "Sessions started before this feature must restart to run goals. The queue is kept until then.",
 	};
