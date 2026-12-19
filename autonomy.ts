@@ -50,6 +50,16 @@ interface Job {
 	elapsed: number;
 	attempt: number;
 	summary: string;
+	// Each extension owns a fresh native goal and allowance. History can be removed independently.
+	extended?: boolean;
+	continuation?: {
+		round: number;
+		note: string;
+		used: number;
+		cost: number;
+		elapsed: number;
+		schedule?: Pick<Job, "runAt" | "tokenBudget" | "minutes" | "maxCost">;
+	};
 	// The native goal persists its token counter. USD estimates are process-local.
 	pid: number;
 	started: number;
@@ -104,6 +114,33 @@ function newJob(b: Record<string, unknown>): Job {
 	}
 	return { id: crypto.randomUUID(), objective, criteria, tokenBudget, minutes, maxCost, retries, runAt, repeat: repeat as Repeat,
 		status: "queued", used: 0, cost: 0, elapsed: 0, attempt: 0, summary: "", pid: 0, started: 0, retryAt: 0, priorCost: 0, lastProgress: 0, approvalId: "" };
+}
+
+function extendJob(previous: Job, body: Record<string, unknown>): Job {
+	if (previous.extended || !["limited", "failed", "completed"].includes(previous.status)) {
+		throw new GoalError("이미 연장했거나 연장할 수 없는 목표입니다.", "This goal was already extended or is not eligible.");
+	}
+	const { note = "", tokenBudget, minutes, maxCost } = body;
+	if (typeof note !== "string" || note.length > 1000 || tokenBudget === undefined || minutes === undefined || maxCost === undefined) {
+		throw new GoalError("추가 예산과 지시를 확인하세요.", "Check the additional budget and instructions.", 400);
+	}
+	// A completed occurrence already scheduled its successor. Never fork its series.
+	const repeat = previous.status === "completed" ? "none" : previous.repeat;
+	const job = newJob({ objective: previous.objective, criteria: previous.criteria, retries: previous.retries,
+		tokenBudget, minutes, maxCost, repeat });
+	const prior = previous.continuation;
+	job.continuation = {
+		round: (prior?.round ?? 0) + 1, note: note.trim(),
+		used: (prior?.used ?? 0) + previous.used,
+		cost: (prior?.cost ?? 0) + previous.cost,
+		elapsed: (prior?.elapsed ?? 0) + previous.elapsed,
+	};
+	if (repeat !== "none") {
+		job.continuation.schedule = prior?.schedule ?? {
+			runAt: previous.runAt, tokenBudget: previous.tokenBudget, minutes: previous.minutes, maxCost: previous.maxCost,
+		};
+	}
+	return job;
 }
 
 function current(j: Job) { return j.status === "running" || j.status === "paused" || j.status === "retrying"; }
@@ -173,8 +210,11 @@ export class GoalQueues<H extends GoalHost = GoalHost> {
 	}
 
 	private async command(h: H, j: Job, action: GoalControl["action"], approvalId?: string) {
+		const continuation = j.continuation
+			? `\n\n목표 연장 ${j.continuation.round}회차: 이전 대화와 현재 작업 상태를 확인하고, 이미 끝낸 작업은 반복하지 말고 미달성한 조건부터 이어서 진행하세요.${j.continuation.note ? `\n추가 지시: ${j.continuation.note}` : ""}`
+			: "";
 		return this.bridge.control(h, { action, pid: h.pid, runId: j.id, approvalId,
-			objective: `${j.objective}\n\n완료 조건 / Acceptance criteria:\n${j.criteria}\n\n모든 조건을 검증한 뒤에만 완료하고 근거를 보고하세요. 배포·결제·삭제 등 되돌리기 어려운 작업은 사전 승인을 받으세요.`,
+			objective: `${j.objective}\n\n완료 조건 / Acceptance criteria:\n${j.criteria}${continuation}\n\n모든 조건을 검증한 뒤에만 완료하고 근거를 보고하세요. 배포·결제·삭제 등 되돌리기 어려운 작업은 사전 승인을 받으세요.`,
 			tokenBudget: j.tokenBudget, seconds: Math.ceil(j.minutes * 60 - elapsed(j, this.now())),
 			maxCost: j.maxCost > 0 ? Math.max(0, j.maxCost - j.cost) : 0 });
 	}
@@ -196,8 +236,9 @@ export class GoalQueues<H extends GoalHost = GoalHost> {
 		// Skip missed intervals, never replay a backlog or create overlapping copies.
 		if (status === "completed" && j.repeat !== "none") {
 			const step = intervals[j.repeat];
-			const next = j.runAt + Math.max(1, Math.floor((now - j.runAt) / step) + 1) * step;
-			q.jobs.push(newJob({ ...j, runAt: next }));
+			const schedule = j.continuation?.schedule ?? j;
+			const next = schedule.runAt + Math.max(1, Math.floor((now - schedule.runAt) / step) + 1) * step;
+			q.jobs.push(newJob({ ...schedule, objective: j.objective, criteria: j.criteria, retries: j.retries, repeat: j.repeat, runAt: next }));
 		}
 		let kept = 0;
 		for (let i = q.jobs.length - 1; i >= 0; i--) if (!pending(q.jobs[i]!) && ++kept > 30) q.jobs.splice(i, 1);
@@ -298,9 +339,14 @@ export class GoalQueues<H extends GoalHost = GoalHost> {
 		};
 		this.locks.add(k);
 		try {
-			if (action === "add") {
+			if (action === "add" || action === "extend") {
 				if (q.jobs.filter(pending).length >= 32) throw new GoalError("대기열이 가득 찼습니다.", "Queue full (32 goals).");
-				q.jobs.push(newJob(body));
+				if (action === "extend") {
+					const previous = q.jobs.find(j => j.id === id);
+					if (!previous) throw invalid;
+					q.jobs.push(extendJob(previous, body));
+					previous.extended = true;
+				} else q.jobs.push(newJob(body));
 			} else if (action === "enable") {
 				if (!report) throw new GoalError("세션을 다시 시작해 자율 모드를 사용하세요.", "Restart the session to load goal controls.");
 				q.enabled = true;

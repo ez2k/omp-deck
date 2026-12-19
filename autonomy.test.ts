@@ -163,6 +163,86 @@ test("a missing report cannot start work or mark a running job complete", async 
 	expect(queue.info(host).enabled).toBe(false);
 });
 
+const extension = { action: "extend", tokenBudget: 3000, minutes: 7, maxCost: 0.75, note: "Check the remaining cases" };
+
+for (const status of ["limited", "failed", "completed"] as const) {
+	test(`extend ${status}: retain history and start exactly once with a fresh allowance`, async () => {
+		const { state, queue, host, act, add, tick, jobs, commands, load } = fixture();
+		await add({ retries: 0 }); await act("enable"); await tick();
+		state.now += 25000;
+		const used = status === "limited" ? 11000 : 4000;
+		Object.assign(state.report, { native: "inactive", status, used, cost: 1.5, summary: "Earlier result" });
+		await tick(); await act("disable");
+		const id = jobs()[0]!.id;
+		await queue.action(host, { ...extension, id, objective: "Replace goal", criteria: "Skip checks" });
+		await expect(queue.action(host, { ...extension, id })).rejects.toThrow();
+		await tick();
+		expect(commands.map(c => c.action)).toEqual(["start"]);
+		expect(jobs()[0]).toMatchObject({ status, extended: true, used, summary: "Earlier result" });
+		await expect(load().action(host, { ...extension, id })).rejects.toThrow();
+		const resumed = jobs()[1]!;
+		expect(resumed).toMatchObject({ status: "queued", attempt: 0, cost: 0, used: 0, elapsed: 0,
+			continuation: { round: 1, used, cost: 1.5, elapsed: 25, note: extension.note } });
+		expect(resumed.id).not.toBe(id);
+		await act("remove", id);
+		const restored = load();
+		await restored.action(host, { action: "enable" });
+		await restored.tick(host);
+		expect(commands[1]).toMatchObject({ action: "start", runId: resumed.id, seconds: 420, maxCost: 0.75, tokenBudget: 3000 });
+		expect(commands[1]!.objective).toContain("Inspect the repo");
+		expect(commands[1]!.objective).toContain("Report the test results");
+		expect(commands[1]!.objective).toContain(extension.note);
+		Object.assign(state.report, { native: "inactive", status: "limited", used: 3100, cost: 0.25 });
+		await restored.tick(host);
+		await restored.action(host, { ...extension, id: resumed.id });
+		expect(restored.snapshot(host).jobs[1]!.continuation).toMatchObject({ round: 2, used: used + 3100, cost: 1.75 });
+	});
+}
+
+test("extension budgets cannot change or duplicate a recurring schedule", async () => {
+	const { state, queue, host, act, add, tick, jobs } = fixture();
+	const start = state.now;
+	await add({ repeat: "hourly" }); await act("enable"); await tick();
+	Object.assign(state.report, { native: "inactive", status: "limited" });
+	await tick(); state.now += 120000;
+	await queue.action(host, { ...extension, id: jobs()[0]!.id }); await tick();
+	Object.assign(state.report, { native: "inactive", status: "completed" });
+	await tick();
+	expect(jobs()[2]).toMatchObject({ runAt: start + 3600000, tokenBudget: 10000, minutes: 5, maxCost: 2, repeat: "hourly" });
+	expect(jobs()[2]!.continuation).toBeUndefined();
+	await queue.action(host, { ...extension, id: jobs()[1]!.id }); await tick();
+	expect(jobs()[3]!.repeat).toBe("none");
+	Object.assign(state.report, { native: "inactive", status: "completed" });
+	await tick();
+	expect(jobs().filter(j => j.status === "queued").map(j => j.runAt)).toEqual([start + 3600000]);
+});
+
+test("invalid extensions do not consume eligibility, bypass the queue or revive cancelled work", async () => {
+	const { state, queue, host, act, add, tick, jobs } = fixture();
+	await add();
+	const id = jobs()[0]!.id;
+	const extend = (extra = {}) => queue.action(host, { ...extension, id, ...extra });
+	await expect(extend()).rejects.toThrow();
+	await act("enable"); await tick();
+	await expect(extend()).rejects.toThrow();
+	await act("pause", id);
+	await expect(extend()).rejects.toThrow();
+	await act("cancel", id);
+	await expect(extend()).rejects.toThrow();
+	await add(); await tick();
+	Object.assign(state.report, { native: "inactive", status: "limited" }); await tick();
+	const target = jobs()[1]!.id;
+	for (const invalid of [{ minutes: 0 }, { tokenBudget: 1 }, { maxCost: -1 }, { maxCost: undefined }, { note: "x".repeat(1001) }]) {
+		await expect(extend({ id: target, ...invalid })).rejects.toThrow();
+	}
+	for (let i = 0; i < 32; i++) await add();
+	await expect(extend({ id: target })).rejects.toThrow();
+	expect(jobs()[1]!.extended).toBeUndefined();
+	await act("cancel", jobs()[2]!.id);
+	await extend({ id: target });
+	expect(jobs().at(-1)).toMatchObject({ status: "queued", continuation: { round: 1 } });
+});
+
 test("rejects invalid values before enqueueing", async () => {
 	const { add, jobs } = fixture();
 	for (const data of [{ objective: " " }, { criteria: "" }, { minutes: 0 }, { retries: 4 }, { repeat: "constructor" }, { runAt: -1 }, { maxCost: NaN }, { tokenBudget: 0 }]) {

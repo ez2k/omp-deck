@@ -512,6 +512,9 @@ button.pill.warn:hover:not(:disabled) { background: color-mix(in srgb, var(--war
 .auto-summary.bad b { color: var(--err); }
 .auto-summary.warn b { color: var(--warn); }
 .auto-job-actions button { min-height: 34px; padding-inline: 12px; font-size: 13px; }
+#extend-objective { margin: 0; font-size: 15px; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 16dvh; overflow: auto; }
+#extend-usage, .auto-total { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
+#extend-form .auto-hint { line-height: 1.6; }
 #autonomy-form { padding-bottom: 4px; }
 #autonomy-form textarea { min-height: 4.6rem; }
 .auto-count { text-align: right; font-variant-numeric: tabular-nums; }
@@ -1395,6 +1398,32 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	<div class="dlg-foot">
 		<span class="msg" id="autonomy-error"></span>
 		<button type="button" data-close>닫기</button>
+	</div>
+</dialog>
+
+<dialog id="extend-dialog" class="modal">
+	<div class="dlg-head">
+		<h2>목표 연장</h2>
+		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
+	</div>
+	<div class="dlg-body">
+		<form class="grid" id="extend-form">
+			<div class="full">
+				<h3 id="extend-objective"></h3>
+				<p id="extend-usage"></p>
+			</div>
+			<label>추가 토큰<input id="extend-tokens" type="number" min="1000" max="10000000" step="1" required inputmode="numeric"></label>
+			<label>추가 시간 (분)<input id="extend-minutes" type="number" min="1" max="1440" step="1" required inputmode="numeric"></label>
+			<label class="full">추가 비용 한도 (USD)<input id="extend-cost" type="number" min="0" max="10000" step="0.01" required inputmode="decimal"><small class="muted">0이면 비용 한도 없음</small></label>
+			<label class="full">남은 작업 또는 추가 지시 (선택)<textarea id="extend-note" rows="3" maxlength="1000"></textarea></label>
+			<p class="full muted auto-hint">같은 세션에서 기존 목표와 완료 기준을 이어갑니다. 입력한 예산은 이번 연장에만 적용되며, 남은 예산은 이월되지 않습니다.</p>
+			<p class="full auto-hint" id="extend-state"></p>
+		</form>
+	</div>
+	<div class="dlg-foot">
+		<span class="msg" id="extend-error"></span>
+		<button type="button" data-close>취소</button>
+		<button type="submit" form="extend-form" class="primary" id="extend-submit">연장 예약</button>
 	</div>
 </dialog>
 
@@ -3192,6 +3221,8 @@ function autonomySummary(h) {
 	if (a.count) return a.enabled && a.supported
 		? { tone: "on", text: en ? `${a.count} queued` : `대기 ${a.count}개` }
 		: { tone: "warn", text: (en ? `${a.count} on hold` : `보류 ${a.count}개`) + held };
+	if (a.status === "limited" || a.status === "failed") return { tone: "warn", text: a.status === "limited"
+		? t("한도 도달 · 기록 보기", "Limit reached · History") : t("실패 · 기록 보기", "Failed · History") };
 	return a.enabled ? { tone: "on", text: t("켜짐 · 대기열 비어 있음", "On · queue empty") + held } : { tone: "off", text: t("꺼짐", "Off") };
 }
 
@@ -3298,7 +3329,46 @@ async function autonomyAction(body, button) {
 	}
 }
 
+function totalUsage(job) {
+	const prior = job.continuation;
+	const tokens = tokenFormat.format(job.used + (prior?.used ?? 0));
+	const time = autoDuration(job.elapsed + (prior?.elapsed ?? 0));
+	const cost = autoCost(job.cost + (prior?.cost ?? 0));
+	return en ? `Total: ${tokens} tokens · ${time} · ${cost} est.` : `누적 ${tokens} 토큰 · ${time} · ${cost} 추정`;
+}
+
+const extendDialog = $("extend-dialog");
+function openExtension(job) {
+	extendDialog.dataset.job = job.id;
+	$("extend-objective").textContent = job.objective;
+	$("extend-usage").textContent = totalUsage(job);
+	$("extend-tokens").value = job.tokenBudget;
+	$("extend-minutes").value = job.minutes;
+	$("extend-cost").value = job.maxCost;
+	$("extend-note").value = job.continuation?.note ?? "";
+	$("extend-error").textContent = "";
+	$("extend-state").textContent = auto.snap.enabled
+		? t("대기열에 추가한 뒤 차례가 되면 실행됩니다.", "The extension will run when its turn comes in the queue.")
+		: t("대기열에 추가됩니다. 자율 실행을 켜야 시작됩니다.", "The extension will stay queued until you turn on autonomous run.");
+	showModalNoKeyboard(extendDialog);
+}
+
+$("extend-form").addEventListener("submit", async ev => {
+	ev.preventDefault();
+	const id = extendDialog.dataset.job;
+	const error = await autonomyAction({
+		action: "extend", id, tokenBudget: $("extend-tokens").valueAsNumber, minutes: $("extend-minutes").valueAsNumber,
+		maxCost: $("extend-cost").valueAsNumber, note: $("extend-note").value.trim(),
+	}, $("extend-submit"));
+	if (!extendDialog.open || id !== extendDialog.dataset.job) return;
+	if (error) { $("extend-error").textContent = error; return; }
+	extendDialog.close();
+	toast(t("목표를 연장해 대기열에 추가했습니다", "Extension added to the queue"));
+	$("autonomy-queue").lastElementChild?.scrollIntoView({ block: "nearest" });
+});
+
 async function autonomyJobAction(action, job, button) {
+	if (action === "extend") return openExtension(job);
 	if (action === "cancel") {
 		const series = job.repeat !== "none" ? t("\n반복 일정도 함께 멈춥니다.", "\nIts repeat schedule stops too.") : "";
 		const short = job.objective.length > 140 ? `${job.objective.slice(0, 140)}…` : job.objective;
@@ -3353,6 +3423,8 @@ function autoJobItem(job, snap) {
 		el("div", { class: "auto-tags" },
 			job.runAt > 0 && el("span", { class: "badge", title: t("시작 시각", "Start time") }, `${job.status === "queued" ? t("시작 ", "Starts ") : ""}${autoDate(job.runAt)}`),
 			job.repeat !== "none" && el("span", { class: "badge control" }, AUTO_REPEAT[job.repeat] ?? job.repeat),
+			job.continuation && el("span", { class: "badge control" }, en ? `Extension ${job.continuation.round}` : `연장 ${job.continuation.round}회차`),
+			job.extended && el("span", { class: "badge" }, t("연장됨", "Extended")),
 			started && el("span", { class: "badge", title: t("시도 / 최대 시도", "Attempt / max attempts") }, en ? `Attempt ${job.attempt}/${job.retries + 1}` : `시도 ${job.attempt}/${job.retries + 1}`),
 			!started && el("span", { class: "badge" }, en ? `Retries ${job.retries}` : `재시도 ${job.retries}회`)),
 		el("div", { class: "auto-meters" },
@@ -3360,7 +3432,9 @@ function autoJobItem(job, snap) {
 			autoMeter(t("시간", "Time"), job.elapsed, job.minutes * 60, `${autoDuration(job.elapsed)} / ${autoDuration(job.minutes * 60)}`),
 			autoMeter(job.maxCost > 0 ? t("비용 (추정)", "Cost (est.)") : t("비용 (추정, 한도 없음)", "Cost (est., no cap)"), job.cost, job.maxCost,
 				job.maxCost > 0 ? `${autoCost(job.cost)} / ${autoCost(job.maxCost)}` : autoCost(job.cost))),
-		el("details", {}, el("summary", {}, t("완료 기준", "Done when")), el("p", {}, job.criteria)),
+		job.continuation && el("p", { class: "auto-total" }, totalUsage(job)),
+		el("details", {}, el("summary", {}, t("완료 기준", "Done when")), el("p", {}, job.criteria),
+			job.continuation?.note && el("p", {}, t("추가 지시: ", "Additional instructions: "), job.continuation.note)),
 		job.summary && (terminal
 			? el("div", { class: `auto-summary ${job.status === "failed" || job.status === "limited" ? "bad" : ""}` }, el("b", {}, summaryTitle), el("p", {}, job.summary))
 			: el("details", {}, el("summary", {}, t("진행 메모", "Progress notes")), el("p", {}, job.summary))),
@@ -3368,7 +3442,9 @@ function autoJobItem(job, snap) {
 			job.status === "paused" && act("resume", t("재개", "Resume"), "primary"),
 			AUTO_ACTIVE.has(job.status) && act("pause", t("일시정지", "Pause")),
 			!terminal && act("cancel", t("취소", "Cancel"), "danger"),
-			terminal && act("remove", t("기록에서 지우기", "Remove"))));
+			terminal && act("remove", t("기록에서 지우기", "Remove")),
+			terminal && !job.extended && job.status !== "cancelled" && auto.host.access !== "view" &&
+				act("extend", t("목표 연장", "Extend goal"), job.status === "completed" ? "" : "primary")));
 }
 
 /** Rebuild only changed job cards, keeping focus and open <details> across polls. */
@@ -3463,7 +3539,11 @@ function renderAutonomy() {
 	$("autonomy-add").hidden = h.access === "view";
 	const jobs = snap.jobs;
 	const open = jobs.filter(j => !AUTO_TERMINAL.has(j.status));
-	const history = jobs.filter(j => AUTO_TERMINAL.has(j.status));
+	const history = jobs.filter(j => AUTO_TERMINAL.has(j.status)).reverse();
+	if (auto.keys.history === undefined && !$("auto-objective").value && !$("auto-criteria").value) {
+		$("autonomy-add").open = !history.length;
+	}
+	auto.keys.history = history.length;
 	const nativeKey = JSON.stringify([snap.native, snap.enabled, snap.supported, open.map(j => j.status)]);
 	if (auto.keys.native !== nativeKey) {
 		auto.keys.native = nativeKey;
