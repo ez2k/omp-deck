@@ -45,6 +45,16 @@ Open the sliders on a session card to set plan mode, fast mode, tool approvals, 
 
 </details>
 
+### Schedule autonomous coding goals
+
+Open **Goals** on a session card, add an objective and acceptance criteria, then enable **Autonomous run**. It is off by default. Restart older sessions once to load `activity.ts`. Keep the server and the target session running. When the session is idle, it runs due goals one at a time in queue order, leaving manual `/goal` sessions alone.
+
+- **Completed** means omp reported success. The dashboard does not independently verify the acceptance criteria. Denying a command blocks that call only. Use **Cancel** to stop the entire goal and its schedule.
+- Hourly, daily and weekly schedules repeat after reported success and skip missed slots. Switching autonomy off pauses the current goal; turn it on and press **Resume** to continue.
+- Up to three retries share the same token, active time and estimated USD limits. A turn can exceed a limit. Cost is an estimate based on reported usage, not a billing cap.
+- Use a dedicated session: previous session grants may still apply. Sessions with `--auto-approve`, `--yolo` or `bash.patterns` allow rules cannot start goals.
+- Review command requests before granting one-time approval. Some requests must be answered in the session itself. With session notifications on, starts, progress, approval requests and results also go to a linked Telegram chat. Result summaries can contain project information.
+
 ### Browse files and upload assets
 
 Search project files and session plans, filter recent changes, preview Markdown with relative links and images, read source code, or browse media with the arrow keys. Drag files into the viewer to upload them to the session’s `uploads/` directory, including on a remote Mac. Copy the resulting path into your prompt.

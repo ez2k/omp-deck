@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
+import { GoalError, GoalQueues, parseGoalReport, type GoalControl, type GoalReport } from "./autonomy";
 import {
 	LETSENCRYPT_DIRECTORY,
 	certificateDomains,
@@ -705,6 +706,8 @@ interface SessionActivity {
 	chosen: Record<string, string>;
 	/** Settings the session runs with (control >= 4); `plan` is null where omp cannot switch modes. */
 	settings: (Required<LiveSettings> & { plan: boolean | null }) | null;
+	autonomy: GoalReport | null;
+	seq: number;
 }
 
 /** `{ string: string }` from untrusted JSON (other values dropped). */
@@ -732,9 +735,12 @@ function backgroundWork(h: Host): number {
  * Idle = no turn in flight, no question waiting, and no background work (subagents still running
  * after the turn ended would be cut off by a restart); `busy: null` (unknown) never counts.
  */
+function canStartTurn(h: Host): boolean {
+	return h.busy === false && !h.inputRequired && backgroundWork(h) === 0 && !openReviewFor(h.sessionId) && !restarting.has(h.instanceId);
+}
+
 function isIdle(h: Host): boolean {
-	// A plan waiting for approval lives only in that process: a restart would drop it.
-	return h.busy === false && !h.inputRequired && backgroundWork(h) === 0 && !openReviewFor(h.sessionId);
+	return canStartTurn(h) && !goals.busy(h) && activityOf(h)?.autonomy?.native !== "active";
 }
 
 // ---------- session control: model / thinking changes carried out by omp-extension/activity.ts ----------
@@ -753,13 +759,15 @@ interface SessionControl {
 	compact?: boolean;
 	/** Enter or leave plan mode (control >= 4, interactive sessions). */
 	plan?: boolean;
+	autonomy?: GoalControl;
 }
 
 const CONTROL_POLL_MS = 25_000;
 const CONTROL_RESULT_MS = 15_000;
 /** Per session: the change not yet picked up, the extension's waiting long-poll, and callers awaiting results. */
 const controls = new Map<string, { pending: SessionControl | null; poller: ((c: SessionControl | null) => void) | null }>();
-const controlResults = new Map<string, (r: { ok: boolean; error?: string }) => void>();
+type ControlReply = { ok: boolean; error?: string; uncertain?: boolean };
+const controlResults = new Map<string, { sessionId: string; resolve: (r: ControlReply) => void }>();
 
 function controlSlot(sessionId: string) {
 	let slot = controls.get(sessionId);
@@ -777,32 +785,35 @@ async function pollControl(sessionId: string): Promise<Response> {
 		return json(c);
 	}
 	const c = await new Promise<SessionControl | null>(resolve => {
-		const timer = setTimeout(() => resolve(null), CONTROL_POLL_MS);
-		slot.poller = v => {
+		const timer = setTimeout(() => poller(null), CONTROL_POLL_MS);
+		const poller = (v: SessionControl | null) => {
 			clearTimeout(timer);
+			if (slot.poller === poller) slot.poller = null;
 			resolve(v);
 		};
+		slot.poller = poller;
 	});
-	slot.poller = null;
 	return c ? json(c) : new Response(null, { status: 204 });
 }
 
 /** Hands a change to the session and waits for its extension to report how it went. */
-function sendControl(sessionId: string, change: Omit<SessionControl, "id">): Promise<{ ok: boolean; error?: string }> {
+function sendControl(sessionId: string, change: Omit<SessionControl, "id">): Promise<ControlReply> {
 	const c: SessionControl = { id: crypto.randomUUID(), ...change };
 	const slot = controlSlot(sessionId);
+	if (slot.pending) return Promise.resolve({ ok: false, error: "다른 요청이 대기 중입니다. 잠시 뒤 다시 시도하세요" });
 	if (slot.poller) slot.poller(c);
-	else slot.pending = c; // picked up by the next poll (the loop re-polls right after each answer)
+	else slot.pending = c;
 	return new Promise(resolve => {
 		const timer = setTimeout(() => {
 			controlResults.delete(c.id);
-			if (slot.pending?.id === c.id) slot.pending = null;
-			resolve({ ok: false, error: "세션이 응답하지 않습니다. 잠시 뒤 다시 시도하세요" });
+			const delivered = slot.pending?.id !== c.id;
+			if (!delivered) slot.pending = null;
+			resolve({ ok: false, uncertain: delivered, error: "세션이 응답하지 않습니다. 잠시 뒤 다시 시도하세요" });
 		}, CONTROL_RESULT_MS);
-		controlResults.set(c.id, r => {
+		controlResults.set(c.id, { sessionId, resolve(r) {
 			clearTimeout(timer);
 			resolve(r);
-		});
+		} });
 	});
 }
 
@@ -933,6 +944,9 @@ async function changeSettings(instanceId: string, req: Request): Promise<Respons
 	if (!Object.keys(change).length && !compactNow && plan === undefined) return json({ error: "바꿀 항목을 고르세요" }, 400);
 	const activity = activityOf(host);
 	const control = activity?.control ?? 0;
+	if ((change.approval !== undefined || plan !== undefined || compactNow) && goals.busy(host)) {
+		return json({ error: "먼저 자율 목표를 일시정지하세요. / Pause the autonomous goal first." }, 409);
+	}
 	if (plan !== undefined && (control < 4 || activity?.settings?.plan == null)) {
 		return json({ error: "이 세션에서는 대시보드에서 플랜 모드를 바꿀 수 없습니다 (세션을 다시 시작하면 될 수 있습니다)" }, 409);
 	}
@@ -1560,9 +1574,15 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 		if (!controlPath[2]) return await pollControl(controlPath[1]!);
 		const b = await readJsonBody(req);
 		const done = typeof b.id === "string" ? controlResults.get(b.id) : undefined;
-		if (done) {
+		if (done && done.sessionId === controlPath[1]) {
 			controlResults.delete(b.id as string);
-			done({ ok: b.ok === true, ...(typeof b.error === "string" ? { error: b.error.slice(0, 500) } : {}) });
+			const a = sessionActivity.get(done.sessionId);
+			const report = parseGoalReport(b.autonomy);
+			if (a && report && typeof b.seq === "number" && b.seq > a.seq) {
+				a.autonomy = report;
+				a.seq = b.seq;
+			}
+			done.resolve({ ok: b.ok === true, ...(typeof b.error === "string" ? { error: b.error.slice(0, 500) } : {}) });
 		}
 		return json({ ok: true });
 	}
@@ -1574,6 +1594,9 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 			label: String(j?.label ?? "").slice(0, 120),
 			startTime: typeof j?.startTime === "number" ? j.startTime : 0,
 		}));
+		const prev = sessionActivity.get(b.sessionId);
+		const seq = typeof b.seq === "number" ? b.seq : 0;
+		if (seq && prev?.pid === b.pid && prev.seq > seq) return json({ ok: true });
 		sessionActivity.set(b.sessionId, {
 			pid: b.pid,
 			at: Date.now(),
@@ -1584,6 +1607,8 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 			chosen: stringRecord(b.chosen),
 			control: typeof b.control === "number" ? b.control : 0,
 			settings: reportedSettings(b.settings),
+			autonomy: parseGoalReport(b.autonomy),
+			seq,
 		});
 		return json({ ok: true });
 	}
@@ -1854,6 +1879,7 @@ type NotificationKind = "done" | "input" | "plan";
 
 interface NotificationEntry {
 	id: string;
+	autonomy?: boolean;
 	ts: number;
 	kind: NotificationKind;
 	title: string;
@@ -1879,12 +1905,13 @@ async function saveNotifications(): Promise<void> {
 }
 
 /** Records the event and pushes it; the push opens `/n/<id>`, which leads to the session or plan. */
-function notify(kind: NotificationKind, sessionId: string, host: Host | undefined, title: string, body: string): void {
+function notify(kind: NotificationKind, sessionId: string, host: Host | undefined, title: string, body: string, autonomy = false): void {
 	if (prefsOf(sessionId).notify === false) return; // turned off in the session's settings
 	const entry: NotificationEntry = {
 		id: crypto.randomBytes(8).toString("hex"),
 		ts: Date.now(),
 		kind,
+		...(autonomy ? { autonomy: true } : {}),
 		title,
 		body,
 		sessionId,
@@ -1907,7 +1934,7 @@ async function openNotification(id: string): Promise<Response> {
 	const entry = NOTIFICATION_ID_RE.test(id) ? notifications.find(n => n.id === id) : undefined;
 	if (!entry) return redirect("/");
 	const host = (await allHosts()).find(h => h.sessionId === entry.sessionId);
-	if (!host || (entry.kind === "plan" && openReviewFor(entry.sessionId))) return redirect(`/?n=${entry.id}`);
+	if (!host || entry.autonomy || (entry.kind === "plan" && openReviewFor(entry.sessionId))) return redirect(`/?n=${entry.id}`);
 	return redirect((await hostLink(host, host.access === "view" ? "view" : "control")).url);
 }
 
@@ -1949,6 +1976,40 @@ async function trackActivity(hosts: Host[], now: number): Promise<void> {
 	}, 2_000);
 }
 
+const goalEvents = {
+	running: "목표 시작", completed: "목표 완료", limited: "목표 한도 도달", cancelled: "목표 취소",
+	failed: "목표 실패", paused: "목표 일시정지", retrying: "목표 재시도 대기", progress: "목표 진행", approval: "실행 승인 필요",
+} as const;
+
+const goals = new GoalQueues<Host>(DATA_DIR, {
+	report(host) {
+		const a = activityOf(host);
+		return a && a.control >= 5 && host.access !== "view" ? a.autonomy : null;
+	},
+	ready(h) {
+		return h.relayConnected && canStartTurn(h) && !activityOf(h)?.settings?.plan;
+	},
+	control: (h, autonomy) => sendControl(h.sessionId, { autonomy }),
+	notify(h, event, detail) {
+		const kind = event === "approval" || event === "paused" || event === "failed" || event === "limited" ? "input" : "done";
+		notify(kind, h.sessionId, h, `${goalEvents[event]} · ${hostName(h)}`, detail.slice(0, 500), true);
+	},
+});
+
+async function handleGoals(h: Host, req: Request): Promise<Response> {
+	try {
+		if (req.method === "POST") {
+			if (h.access === "view") throw new GoalError("보기 전용 세션입니다.", "This session is read-only.", 403);
+			if (!req.headers.get("content-type")?.startsWith("application/json")) return json({ error: "JSON 요청이 필요합니다" }, 415);
+			await goals.action(h, await readJsonBody(req));
+		}
+		return json(goals.snapshot(h));
+	} catch (err) {
+		if (err instanceof GoalError) return json({ error: err.message, english: err.english, code: "autonomy" }, err.status);
+		throw err;
+	}
+}
+
 async function watchTurns(): Promise<void> {
 	let hosts: Host[];
 	try {
@@ -1963,6 +2024,16 @@ async function watchTurns(): Promise<void> {
 	for (const h of hosts) {
 		const prev = turnState.get(h.instanceId);
 		const name = hostName(h);
+		// A native goal can span many turns. Its own lifecycle, not an idle poll, decides completion.
+		const managed = goals.busy(h);
+		void goals.tick(h).catch(err => console.error("자율 작업 처리 실패:", err));
+		if (managed) {
+			turnState.set(h.instanceId, { busySince: null, idlePolls: 0, inputRequired: h.inputRequired, sawBackground: false });
+			if (h.inputRequired && !prev?.inputRequired && !activityOf(h)?.autonomy?.approval) {
+				notify("input", h.sessionId, h, `입력 필요 · ${name}`, "세션이 답을 기다리고 있습니다.");
+			}
+			continue;
+		}
 		if (!prev) {
 			// First sighting: track only, never notify for a turn that started before we watched it.
 			turnState.set(h.instanceId, { busySince: null, idlePolls: 0, inputRequired: h.inputRequired, sawBackground: false });
@@ -2945,7 +3016,10 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 	const nodeResponse = await handleNodeEndpoint(req, pathname, publicBaseUrl(url), {
 		ompVersion: cachedOmpVersion,
 		autoRestart: () => applySettings.autoRestart,
-		noAutoRestart: () => Object.entries(sessionPrefs).filter(([, p]) => p.autoRestart === false).map(([id]) => id),
+		noAutoRestart: () => [
+			...Object.entries(sessionPrefs).filter(([, p]) => p.autoRestart === false).map(([id]) => id),
+			...remoteHosts().filter(h => goals.busy(h) || activityOf(h as Host)?.autonomy?.native === "active").map(h => h.sessionId),
+		],
 		internal: (nodeReq, internalPath) => handleInternal(nodeReq, server, internalPath, true),
 		broker: proxyBroker,
 		brokerToken,
@@ -3024,6 +3098,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 						accountChoice: bg?.chosen ?? {},
 						settings: bg?.settings ?? null,
 						prefs: prefsOf(h.sessionId),
+						autonomy: goals.info(h),
 						restartable: canRestart(h),
 						lastActiveAt: lastActive[h.sessionId] ?? h.startedAt,
 					};
@@ -3173,6 +3248,19 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			} catch {
 				return json({ models: [] });
 			}
+		}
+		const goalPath = /^\/api\/hosts\/([^/]+)\/autonomy$/.exec(pathname);
+		if (goalPath && (method === "GET" || method === "POST")) {
+			const instanceId = goalPath[1]!;
+			if (!INSTANCE_ID_RE.test(instanceId)) return json({ error: "instanceId 형식이 올바르지 않습니다" }, 400);
+			const hosts = await allHosts();
+			const sid = url.searchParams.get("sid");
+			const matches = hosts.filter(h => sid ? h.sessionId === sid : h.instanceId === instanceId);
+			const host = matches[0];
+			if (!host || matches.length !== 1 || (method === "POST" && host.instanceId !== instanceId)) {
+				return json({ error: "세션이 변경되었습니다. 새로고침하세요.", english: "Session changed. Refresh and try again." }, 409);
+			}
+			return await handleGoals(host, req);
 		}
 		const m = pathname.match(/^\/api\/hosts\/([^/]+)\/(link|stop|files|file|raw|restart|rename|plan-review|model|model-rules|upload|settings)$/);
 		const readOnly =

@@ -455,6 +455,79 @@ dialog#doc-dialog { height: 92dvh; width: min(1320px, 97vw); }
 .plan-alert span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-alert button.primary { background: var(--card); color: var(--warn); }
 .plan-alert button.primary:hover:not(:disabled) { background: var(--card-hover); }
+/* ---------- autonomous goals ---------- */
+.meta-row button.auto-btn .v b { font-weight: 650; }
+.auto-btn[data-auto="run"] .v b { color: var(--ok); }
+.auto-btn[data-auto="warn"] .v b { color: var(--warn); }
+.auto-btn[data-auto="off"] .v b { color: var(--faint); font-weight: 500; }
+button.pill { border: 0; min-height: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: 0; }
+button.pill.warn:hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 22%, transparent); }
+.pill svg.i { width: 13px; height: 13px; }
+#autonomy-dialog { width: min(720px, 94vw); }
+.auto-body { display: flex; flex-direction: column; gap: 18px; }
+.auto-body [hidden] { display: none !important; }
+.auto-session { flex: none; margin: -6px 0 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auto-state:empty { display: none; }
+.auto-state { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--surface); font-size: 14px; }
+.auto-state p { margin: 0; flex: 1 1 260px; line-height: 1.55; }
+.auto-state.warn { background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--fg); }
+.auto-state.bad { background: color-mix(in srgb, var(--err) 10%, transparent); color: var(--err); }
+.auto-control { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; }
+.auto-switch { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; cursor: pointer; font-weight: 650; }
+.auto-switch small { font-weight: 400; font-size: 12.5px; line-height: 1.55; }
+.auto-switch input[type=checkbox] { appearance: none; width: 40px; height: 24px; border-radius: 20px; padding: 3px; margin: 0; cursor: pointer; background: var(--muted); border: 0; }
+.auto-switch input:checked { background: var(--accent); }
+.auto-switch input::after { content: ""; display: block; background: white; border-radius: 50%; width: 18px; height: 18px; }
+.auto-switch input:checked::after { transform: translateX(16px); }
+.auto-switch input:disabled { cursor: not-allowed; opacity: .55; }
+.auto-native { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 10px; }
+.auto-native .hint { flex-basis: 100%; color: var(--warn); }
+.auto-approval { padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--warn) 55%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
+.auto-approval h3, .auto-h { margin: 0 0 8px; font-size: 15px; font-weight: 700; letter-spacing: -.02em; }
+.auto-approval > p { margin: 0 0 10px; font-size: 13px; }
+.auto-tool { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-weight: 650; }
+.auto-approval pre { margin: 10px 0 12px; padding: 10px 12px; max-height: 40dvh; overflow: auto; border-radius: 9px; background: var(--surface); font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.auto-approval-actions, .auto-job-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.auto-jobs { display: flex; flex-direction: column; gap: 10px; }
+.auto-empty { margin: 0; padding: 14px; border: 1px dashed var(--border-strong); border-radius: 12px; color: var(--muted); font-size: 13.5px; text-align: center; }
+.auto-job { display: flex; flex-direction: column; gap: 9px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); min-width: 0; }
+.auto-job[data-status="running"], .auto-job[data-status="retrying"] { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+.auto-job[data-status="paused"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.auto-job-head { display: flex; align-items: flex-start; gap: 10px; }
+.auto-job-head b { flex: 1; min-width: 0; font-size: 14.5px; font-weight: 650; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.auto-job-head .pill { flex: none; }
+.auto-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.auto-meters { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+.auto-meter { display: grid; grid-template-columns: 1fr auto; gap: 3px 6px; font-size: 12px; color: var(--muted); min-width: 0; }
+.auto-meter b { font-weight: 650; color: var(--fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.auto-meter .bar { grid-column: 1/-1; height: 5px; border-radius: 3px; background: var(--surface); overflow: hidden; }
+.auto-meter .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.auto-meter.warn .bar i { background: var(--warn); }
+.auto-meter.bad .bar i { background: var(--err); }
+.auto-job details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); padding: 2px 0; }
+.auto-job details p, .auto-summary p { margin: 6px 0 0; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30dvh; overflow: auto; }
+.auto-summary { padding: 9px 12px; border-radius: 9px; background: var(--surface); font-size: 13px; }
+.auto-summary b { font-weight: 650; }
+.auto-summary.bad { background: color-mix(in srgb, var(--err) 9%, transparent); }
+.auto-summary.bad b { color: var(--err); }
+.auto-summary.warn b { color: var(--warn); }
+.auto-job-actions button { min-height: 34px; padding-inline: 12px; font-size: 13px; }
+#autonomy-form { padding-bottom: 4px; }
+#autonomy-form textarea { min-height: 4.6rem; }
+.auto-count { text-align: right; font-variant-numeric: tabular-nums; }
+.auto-hint { margin: 0; font-size: 12.5px; }
+.auto-form-foot { display: flex; align-items: center; gap: 10px; }
+.auto-form-foot .msg { flex: 1; color: var(--err); font-size: .92rem; min-width: 0; }
+.auto-body details.setup { margin-top: 0; }
+.auto-limits ul { margin: 0; padding: 0 0 4px 1.1rem; font-size: 13px; line-height: 1.65; color: var(--muted); }
+@media (max-width: 640px) {
+	.auto-body { gap: 14px; }
+	.auto-meters { grid-template-columns: minmax(0,1fr); gap: 7px; }
+	.auto-job { padding: 12px; }
+	.auto-job-actions button, .auto-approval-actions button { flex: 1; min-height: 42px; }
+	.auto-form-foot { flex-wrap: wrap; }
+	.auto-form-foot button { flex: 1; }
+}
 dialog#planrev-dialog { width: min(1000px, 96vw); height: 92dvh; }
 #planrev-body { font-size: 15px; line-height: 1.7; }
 #planrev-body h1 { font-size: 1.45em; border-bottom: 1px solid var(--border); padding-bottom: .3em; }
@@ -833,6 +906,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	<symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol>
 	<symbol id="i-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
 	<symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+	<symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
 	<symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><path d="M2 19h20"/></symbol>
 </svg>
 <header class="topbar">
@@ -1242,6 +1316,86 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<textarea id="planrev-feedback" placeholder="수정 요청 내용 (수정 요청을 누를 때만 사용)"></textarea>
 		<div class="planrev-choices" id="planrev-choices"></div>
 		<span class="msg" id="planrev-error"></span>
+	</div>
+</dialog>
+
+<dialog id="autonomy-dialog" class="modal">
+	<div class="dlg-head">
+		<h2 id="autonomy-title">자율 목표</h2>
+		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
+	</div>
+	<div class="dlg-body auto-body">
+		<p class="auto-session muted" id="autonomy-session"></p>
+		<div class="auto-state" id="autonomy-state" role="status" aria-live="polite"></div>
+		<div class="auto-control" id="autonomy-control" hidden>
+			<label class="auto-switch">자율 실행
+				<input role="switch" type="checkbox" id="autonomy-enabled">
+				<small class="muted">켜면 대기열의 목표를 하나씩 순서대로 실행합니다. 끄면 실행 중인 목표는 일시정지됩니다.</small>
+			</label>
+			<div class="auto-native" id="autonomy-native"></div>
+		</div>
+		<section class="auto-approval" id="autonomy-approval" aria-labelledby="autonomy-approval-title" hidden>
+			<h3 id="autonomy-approval-title">명령 실행 승인 요청</h3>
+			<p class="muted">자율 실행 중인 목표가 승인을 기다리고 있습니다. 승인은 이 요청 한 번에만 적용됩니다.</p>
+			<div class="auto-tool" id="autonomy-approval-tool"></div>
+			<pre id="autonomy-approval-prompt"></pre>
+			<div class="auto-approval-actions">
+				<button type="button" class="danger" id="autonomy-deny">거부</button>
+				<button type="button" class="primary" id="autonomy-approve">이번만 승인</button>
+			</div>
+		</section>
+		<section id="autonomy-queue-wrap" aria-labelledby="autonomy-queue-title" hidden>
+			<h3 class="auto-h" id="autonomy-queue-title">대기열</h3>
+			<div class="auto-jobs" id="autonomy-queue"></div>
+		</section>
+		<details class="setup auto-add" id="autonomy-add" open>
+			<summary>새 목표 추가</summary>
+			<form class="grid" id="autonomy-form">
+				<label class="full">목표<textarea id="auto-objective" required maxlength="3000" rows="3" placeholder="이 세션이 스스로 끝까지 해낼 일"></textarea><small class="muted auto-count" id="auto-objective-count" aria-live="off"></small></label>
+				<label class="full">완료 기준<textarea id="auto-criteria" required maxlength="1500" rows="3" placeholder="끝났다고 판단할 조건 (예: 테스트 통과, 빌드 성공)"></textarea><small class="muted auto-count" id="auto-criteria-count" aria-live="off"></small></label>
+				<label>토큰 예산<input type="number" id="auto-tokens" min="1000" max="10000000" step="1000" value="100000" required inputmode="numeric"><small class="muted">1,000 ~ 10,000,000</small></label>
+				<label>시간 제한 (분)<input type="number" id="auto-minutes" min="1" max="1440" step="1" value="60" required inputmode="numeric"><small class="muted">1 ~ 1,440분</small></label>
+				<label>비용 한도 (USD)<input type="number" id="auto-cost" min="0" max="10000" step="0.01" value="0" required inputmode="decimal"><small class="muted">0이면 비용 한도 없음</small></label>
+				<label>실패 시 재시도<select id="auto-retries">
+					<option value="0">재시도 안 함</option>
+					<option value="1" selected>1회</option>
+					<option value="2">2회</option>
+					<option value="3">3회</option>
+				</select></label>
+				<label>시작 시각<input type="datetime-local" id="auto-runat"><small class="muted">비워 두면 차례가 오는 대로 시작</small></label>
+				<label>반복<select id="auto-repeat">
+					<option value="none">반복 안 함</option>
+					<option value="hourly">매시간</option>
+					<option value="daily">매일</option>
+					<option value="weekly">매주</option>
+				</select></label>
+				<p class="full muted auto-hint">추가만으로는 실행되지 않습니다. 위의 ‘자율 실행’을 켜야 시작됩니다.</p>
+				<div class="full auto-form-foot">
+					<span class="msg" id="autonomy-form-error"></span>
+					<button type="submit" class="primary" id="autonomy-submit">대기열에 추가</button>
+				</div>
+			</form>
+		</details>
+		<section id="autonomy-history-wrap" aria-labelledby="autonomy-history-title" hidden>
+			<h3 class="auto-h" id="autonomy-history-title">기록</h3>
+			<div class="auto-jobs" id="autonomy-history"></div>
+		</section>
+		<details class="setup auto-limits">
+			<summary>알아둘 점</summary>
+			<ul>
+				<li>목표는 세션의 omp 네이티브 Goal 모드로 실행되므로 세션이 켜져 있어야 진행됩니다.</li>
+				<li>예산은 턴이 끝날 때 확인하므로 한 턴이 토큰·시간 한도를 넘을 수 있습니다.</li>
+				<li>비용은 메인 어시스턴트 사용량으로 계산한 추정치입니다. 서브에이전트 등은 빠질 수 있습니다.</li>
+				<li>목표를 실행하는 동안 승인 방식은 최소 ‘명령 실행 전 승인’이 됩니다. 이미 더 엄격하게 설정했다면 그대로 유지됩니다.</li>
+				<li>기존 세션에서 이미 허용한 권한은 남을 수 있습니다. 별도 세션을 권장합니다. bash.patterns 자동 허용 규칙이 있으면 시작하지 않습니다.</li>
+				<li>승인 요청, 진행 상황, 결과 보고는 기존 알림(푸시·텔레그램)으로 받습니다.</li>
+				<li>이 기능이 생기기 전에 시작된 세션은 다시 시작해야 목표를 실행합니다. 그동안 대기열은 보존됩니다.</li>
+			</ul>
+		</details>
+	</div>
+	<div class="dlg-foot">
+		<span class="msg" id="autonomy-error"></span>
+		<button type="button" data-close>닫기</button>
 	</div>
 </dialog>
 
@@ -1668,7 +1822,7 @@ function statusPill(h) {
 
 function hostState(h) {
 	if (!h.relayConnected) return "error";
-	if (h.inputRequired || h.planReview) return "attention";
+	if (h.inputRequired || h.planReview || h.autonomy?.approval) return "attention";
 	return h.busy || backgroundCount(h) ? "busy" : "idle";
 }
 
@@ -1735,6 +1889,8 @@ function hostRow(h) {
 			h.stale && el("span", { class: "pill warn", title: t("omp가 업데이트되었습니다. 쉬고 있을 때 새 버전으로 다시 시작됩니다", "omp was updated. It will restart on the new version when idle") },
 				`${t("업데이트 대기", "Update pending")}${h.runningVersion ? ` (${h.runningVersion})` : ""}`),
 			h.planReview && el("span", { class: "pill warn" }, t("플랜 승인 대기", "Plan awaiting approval")),
+			h.autonomy?.approval && el("button", { type: "button", class: "pill warn auto-approval-pill", title: t("자율 목표가 명령 실행 승인을 기다립니다", "An autonomous goal is waiting for command approval"),
+				onclick: () => openAutonomy(h) }, icon("target"), t("목표 승인 대기", "Goal approval needed")),
 			h.settings?.plan && el("span", { class: "pill", title: t("플랜 모드: 먼저 계획을 세워 승인받습니다", "Plan mode: drafts a plan for approval first") }, t("플랜 모드", "Plan mode")),
 			h.settings?.fast && el("span", { class: "pill", title: t("빠른 모드 (우선 처리)", "Fast mode (priority processing)") }, t("빠른 모드", "Fast mode")),
 			h.settings && h.settings.approval !== "yolo" && el("span", { class: "pill", title: t("도구 실행 전에 승인을 묻습니다", "Asks for approval before running tools") }, t("승인 필요", "Approval required")),
@@ -1742,7 +1898,8 @@ function hostRow(h) {
 		el("h2", { class: "card-title", title: name }, parts?.[2] ?? name),
 		el("div", { class: "meta" },
 			model && el("div", { class: "meta-row", title: model }, icon("cpu"), modelButton(h, model)),
-			accountRow(h)),
+			accountRow(h),
+			autonomyRow(h)),
 		h.planReview && el("div", { class: "plan-alert" },
 			el("span", { title: h.planReview.title }, `${t("플랜 검토", "Plan review")}: ${h.planReview.title || t("새 플랜", "New plan")}`),
 			el("button", { type: "button", class: "primary", onclick: () => openPlanReview(h) }, t("검토하기", "Review")),
@@ -1779,8 +1936,8 @@ function pendingRow(name, p) {
 const filters = [
 	["all", t("전체", "All"), () => true],
 	["busy", t("작업 중", "Running"), h => h.busy || backgroundCount(h)],
-	["idle", t("대기", "Idle"), h => h.busy === false && !backgroundCount(h) && !h.inputRequired && !h.planReview],
-	["attention", t("확인 필요", "Review"), h => h.inputRequired || h.planReview],
+	["idle", t("대기", "Idle"), h => h.busy === false && !backgroundCount(h) && !h.inputRequired && !h.planReview && !h.autonomy?.approval],
+	["attention", t("확인 필요", "Review"), h => h.inputRequired || h.planReview || h.autonomy?.approval],
 	["error", t("연결 끊김", "Disconnected"), h => !h.relayConnected],
 	["remote", t("원격", "Remote"), h => h.node],
 ];
@@ -1860,7 +2017,7 @@ document.addEventListener("keydown", ev => {
 
 /** Waiting on the user first (a question, a plan to approve), then working, then the rest; newest activity first in each. */
 function sortHosts(hosts) {
-	const rank = h => (h.inputRequired || h.planReview ? 0 : h.busy === true || backgroundCount(h) > 0 ? 1 : 2);
+	const rank = h => (h.inputRequired || h.planReview || h.autonomy?.approval ? 0 : h.busy === true || backgroundCount(h) > 0 ? 1 : 2);
 	return [...hosts].sort((a, b) => rank(a) - rank(b) || (b.lastActiveAt ?? b.startedAt) - (a.lastActiveAt ?? a.startedAt));
 }
 
@@ -1908,6 +2065,7 @@ function render() {
 		if (notifyDialog.open) renderNotifList();
 	}
 	updateDirList();
+	if ($("autonomy-dialog").open) renderAutonomy();
 }
 
 function updateDirList() {
@@ -2967,7 +3125,7 @@ for (const d of document.querySelectorAll("dialog.modal")) {
 	const heading = d.querySelector("h2");
 	heading.id ||= `${d.id}-title`;
 	d.setAttribute("aria-labelledby", heading.id);
-	const glyph = { new: "plus", resume: "history", nodes: "laptop", bot: "bot", relay: "globe", update: "refresh", notify: "bell", rules: "cpu" }[d.id.split("-")[0]];
+	const glyph = { new: "plus", resume: "history", nodes: "laptop", bot: "bot", relay: "globe", update: "refresh", notify: "bell", rules: "cpu", autonomy: "target" }[d.id.split("-")[0]];
 	if (glyph) heading.prepend(icon(glyph));
 	for (const msg of d.querySelectorAll(".msg, [id$='-error']")) msg.setAttribute("role", "alert");
 	for (const input of d.querySelectorAll("input[type=search],textarea[placeholder]")) {
@@ -2980,6 +3138,451 @@ for (const d of document.querySelectorAll("dialog.modal")) {
 		if (!inside) d.close();
 	});
 }
+
+// ---------- autonomous goals ----------
+
+const autoDialog = $("autonomy-dialog");
+const AUTO_TERMINAL = new Set(["completed", "failed", "limited", "cancelled"]);
+const AUTO_ACTIVE = new Set(["running", "retrying"]);
+const AUTO_REPEAT = { none: t("반복 안 함", "No repeat"), hourly: t("매시간", "Hourly"), daily: t("매일", "Daily"), weekly: t("매주", "Weekly") };
+// host: the session the dialog manages; seq/applied: ordering guard so an older response never overwrites a newer snapshot.
+const auto = { host: null, snap: null, error: null, seq: 0, applied: 0, loading: false, posting: 0, toggling: false, timer: 0, items: new Map(), keys: {} };
+const tokenFormat = new Intl.NumberFormat(locale);
+const compactFormat = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+
+/** The server sends an English message alongside Korean ones for autonomy errors. */
+function autonomyMessage(err) {
+	return (en && err.data?.english) || err.message;
+}
+
+function autoDuration(seconds) {
+	const s = Math.max(0, Math.round(seconds));
+	if (s < 60) return en ? `${s}s` : `${s}초`;
+	const m = Math.floor(s / 60);
+	if (m < 60) return en ? `${m}m ${s % 60}s` : `${m}분 ${s % 60}초`;
+	return en ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}시간 ${m % 60}분`;
+}
+
+function autoCost(usd) {
+	return `$${usd.toFixed(usd > 0 && usd < 1 ? 3 : 2)}`;
+}
+
+function autoDate(ms) {
+	return new Date(ms).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** `datetime-local` value (local wall clock) for a timestamp. */
+function localInputValue(ms) {
+	const d = new Date(ms);
+	const pad = n => String(n).padStart(2, "0");
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Compact live state for a card, from the session's own capability report. */
+function autonomySummary(h) {
+	const a = h.autonomy;
+	if (!a) return { tone: "off", text: t("사용 전", "Not set up"), hint: t("이 세션에서 아직 쓰지 않았습니다. 열어서 목표를 추가하세요", "Not used in this session yet. Open to add goals") };
+	const held = !a.supported ? t(" · 재시작 필요", " · restart needed") : "";
+	if (a.approval) return { tone: "warn", text: t("승인 대기", "Approval needed") };
+	if (AUTO_ACTIVE.has(a.status)) return { tone: "run", text: (a.status === "retrying" ? t("재시도 중", "Retrying") : t("실행 중", "Running")) + (a.count > 1 ? ` · ${a.count}` : "") };
+	if (a.status === "paused") return { tone: "warn", text: t("일시정지", "Paused") + (a.count > 1 ? ` · ${a.count}` : "") };
+	if (a.count) return a.enabled && a.supported
+		? { tone: "on", text: en ? `${a.count} queued` : `대기 ${a.count}개` }
+		: { tone: "warn", text: (en ? `${a.count} on hold` : `보류 ${a.count}개`) + held };
+	return a.enabled ? { tone: "on", text: t("켜짐 · 대기열 비어 있음", "On · queue empty") + held } : { tone: "off", text: t("꺼짐", "Off") };
+}
+
+function autonomyRow(h) {
+	const s = autonomySummary(h);
+	const label = `${t("자율 목표", "Autonomous goals")}: ${s.text}`;
+	return el("div", { class: "meta-row" }, icon("target"),
+		el("button", { type: "button", class: "model-btn auto-btn", "data-auto": s.tone, title: s.hint ?? label, "aria-label": label, onclick: () => openAutonomy(h) },
+			el("span", { class: "v" }, t("자율 목표 ", "Goals "), el("b", {}, s.text)), icon("chevron")));
+}
+
+/** The dialog's session in the latest poll (a restart changes its instanceId). */
+function autoHost() {
+	const h = auto.host;
+	return state.hosts.find(x => x.instanceId === h.instanceId)
+		?? state.hosts.find(x => x.sessionId === h.sessionId && (x.node?.id ?? "") === (h.node?.id ?? "")) ?? h;
+}
+
+function resetAutonomyForm() {
+	$("autonomy-form").reset();
+	$("autonomy-form-error").textContent = "";
+	updateAutoCounts();
+}
+
+function updateAutoCounts() {
+	for (const id of ["auto-objective", "auto-criteria"]) {
+		const field = $(id);
+		$(`${id}-count`).textContent = `${tokenFormat.format(field.value.length)} / ${tokenFormat.format(field.maxLength)}`;
+	}
+}
+
+function openAutonomy(h) {
+	if (auto.host?.sessionId !== h.sessionId || (auto.host?.node?.id ?? "") !== (h.node?.id ?? "")) {
+		auto.snap = null;
+		auto.items.clear();
+		auto.keys = {};
+		$("autonomy-queue").replaceChildren();
+		$("autonomy-history").replaceChildren();
+		resetAutonomyForm();
+	}
+	auto.host = h;
+	auto.error = null;
+	auto.applied = ++auto.seq; // drop anything still in flight for an earlier opening
+	$("autonomy-title").textContent = `${t("자율 목표", "Autonomous goals")} — ${hostName(h)}`;
+	$("autonomy-error").textContent = "";
+	$("auto-runat").min = localInputValue(Date.now());
+	updateAutoCounts();
+	if (!autoDialog.open) showModalNoKeyboard(autoDialog);
+	renderAutonomy();
+	loadAutonomy(true);
+	clearInterval(auto.timer);
+	auto.timer = setInterval(() => loadAutonomy(), POLL_MS);
+}
+
+autoDialog.addEventListener("close", () => {
+	clearInterval(auto.timer);
+	auto.applied = ++auto.seq;
+});
+
+function applyAutonomy(seq, sessionId, snap) {
+	if (!autoDialog.open || auto.host?.sessionId !== sessionId || seq < auto.applied) return false;
+	auto.applied = seq;
+	auto.snap = snap;
+	auto.error = null;
+	renderAutonomy();
+	return true;
+}
+
+async function loadAutonomy(force = false) {
+	// Never poll across a change in flight: its own response carries the newer snapshot.
+	if (!autoDialog.open || auto.posting || (auto.loading && !force) || (document.hidden && !force)) return;
+	auto.loading = true;
+	const seq = ++auto.seq;
+	const sessionId = auto.host.sessionId;
+	try {
+		applyAutonomy(seq, sessionId, await api(hostUrl(autoHost(), "autonomy")));
+	} catch (err) {
+		if (seq >= auto.applied && auto.host?.sessionId === sessionId && autoDialog.open) {
+			auto.error = autonomyMessage(err);
+			renderAutonomy();
+		}
+	} finally {
+		auto.loading = false;
+	}
+}
+
+/** Sends one action; the response is the full snapshot. Returns an error message, or null on success. */
+async function autonomyAction(body, button) {
+	const sessionId = auto.host.sessionId;
+	auto.posting++;
+	if (button) button.disabled = true;
+	$("autonomy-error").textContent = "";
+	auto.footStale = false;
+	const seq = ++auto.seq;
+	try {
+		applyAutonomy(seq, sessionId, await api(hostUrl(autoHost(), "autonomy"), { body }));
+		refresh();
+		return null;
+	} catch (err) {
+		return autonomyMessage(err);
+	} finally {
+		auto.posting--;
+		if (button?.isConnected) button.disabled = false;
+	}
+}
+
+async function autonomyJobAction(action, job, button) {
+	if (action === "cancel") {
+		const series = job.repeat !== "none" ? t("\n반복 일정도 함께 멈춥니다.", "\nIts repeat schedule stops too.") : "";
+		const short = job.objective.length > 140 ? `${job.objective.slice(0, 140)}…` : job.objective;
+		if (!await askAction(t("목표 취소", "Cancel goal"), `${short}${series}`, { danger: true })) return;
+	}
+	const error = await autonomyAction({ action, id: job.id }, button);
+	if (error) $("autonomy-error").textContent = error;
+	else if (action === "remove") toast(t("기록에서 지웠습니다", "Removed from history"));
+	// A disabled or replaced button drops focus; keep keyboard users on the same goal.
+	if (autoDialog.open && !autoDialog.contains(document.activeElement)) {
+		const card = autoDialog.querySelector(`[data-job="${CSS.escape(job.id)}"]`);
+		(card?.querySelector(`[data-act="${action}"]`) ?? card?.querySelector("[data-act]") ?? $("autonomy-enabled")).focus({ preventScroll: true });
+	}
+}
+
+function autoStatusLabel(job, snap) {
+	switch (job.status) {
+		case "queued":
+			if (!snap.supported) return [t("보류 · 재시작 필요", "On hold · restart needed"), "warn"];
+			if (!snap.enabled) return [t("보류", "On hold"), "warn"];
+			return job.runAt > Date.now() ? [t("예약됨", "Scheduled"), ""] : [t("대기", "Queued"), ""];
+		case "running": return [t("실행 중", "Running"), "busy"];
+		case "retrying": return [t("재시도 중", "Retrying"), "busy"];
+		case "paused": return [t("일시정지", "Paused"), "warn"];
+		case "completed": return [t("완료", "Completed"), "busy"];
+		case "failed": return [t("실패", "Failed"), "bad"];
+		case "limited": return [t("한도 도달", "Limit reached"), "bad"];
+		case "cancelled": return [t("취소됨", "Cancelled"), ""];
+	}
+	return [job.status, ""];
+}
+
+function autoMeter(label, value, limit, text) {
+	const pct = limit > 0 ? (value / limit) * 100 : 0;
+	const level = pct >= 100 ? "bad" : pct >= 80 ? "warn" : "";
+	return el("div", { class: `auto-meter ${level}`, title: limit > 0 ? `${label}: ${Math.round(pct)}%` : label },
+		el("span", {}, label), el("b", {}, text),
+		limit > 0 && el("span", { class: "bar" }, el("i", { style: `width:${Math.min(100, pct)}%` })));
+}
+
+function autoJobItem(job, snap) {
+	const [statusText, tone] = autoStatusLabel(job, snap);
+	const terminal = AUTO_TERMINAL.has(job.status);
+	const started = job.attempt > 0;
+	const act = (name, label, cls = "") => el("button", { type: "button", class: cls, "data-act": name,
+		onclick: ev => autonomyJobAction(name, job, ev.currentTarget) }, label);
+	const summaryTitle = { failed: t("실패 요약", "Failure summary"), limited: t("한도 도달 요약", "Limit summary"), cancelled: t("취소 전 진행", "Before cancelling"), completed: t("결과 요약", "Result summary") }[job.status];
+	return el("article", { class: "auto-job", "data-job": job.id, "data-status": job.status, "aria-label": `${statusText}: ${job.objective.slice(0, 80)}` },
+		el("div", { class: "auto-job-head" },
+			el("b", { title: job.objective }, job.objective),
+			el("span", { class: `pill ${tone}` }, AUTO_ACTIVE.has(job.status) && el("span", { class: "dot" }), statusText)),
+		el("div", { class: "auto-tags" },
+			job.runAt > 0 && el("span", { class: "badge", title: t("시작 시각", "Start time") }, `${job.status === "queued" ? t("시작 ", "Starts ") : ""}${autoDate(job.runAt)}`),
+			job.repeat !== "none" && el("span", { class: "badge control" }, AUTO_REPEAT[job.repeat] ?? job.repeat),
+			started && el("span", { class: "badge", title: t("시도 / 최대 시도", "Attempt / max attempts") }, en ? `Attempt ${job.attempt}/${job.retries + 1}` : `시도 ${job.attempt}/${job.retries + 1}`),
+			!started && el("span", { class: "badge" }, en ? `Retries ${job.retries}` : `재시도 ${job.retries}회`)),
+		el("div", { class: "auto-meters" },
+			autoMeter(t("토큰", "Tokens"), job.used, job.tokenBudget, `${compactFormat.format(job.used)} / ${compactFormat.format(job.tokenBudget)}`),
+			autoMeter(t("시간", "Time"), job.elapsed, job.minutes * 60, `${autoDuration(job.elapsed)} / ${autoDuration(job.minutes * 60)}`),
+			autoMeter(job.maxCost > 0 ? t("비용 (추정)", "Cost (est.)") : t("비용 (추정, 한도 없음)", "Cost (est., no cap)"), job.cost, job.maxCost,
+				job.maxCost > 0 ? `${autoCost(job.cost)} / ${autoCost(job.maxCost)}` : autoCost(job.cost))),
+		el("details", {}, el("summary", {}, t("완료 기준", "Done when")), el("p", {}, job.criteria)),
+		job.summary && (terminal
+			? el("div", { class: `auto-summary ${job.status === "failed" || job.status === "limited" ? "bad" : ""}` }, el("b", {}, summaryTitle), el("p", {}, job.summary))
+			: el("details", {}, el("summary", {}, t("진행 메모", "Progress notes")), el("p", {}, job.summary))),
+		el("div", { class: "auto-job-actions" },
+			job.status === "paused" && act("resume", t("재개", "Resume"), "primary"),
+			AUTO_ACTIVE.has(job.status) && act("pause", t("일시정지", "Pause")),
+			!terminal && act("cancel", t("취소", "Cancel"), "danger"),
+			terminal && act("remove", t("기록에서 지우기", "Remove"))));
+}
+
+/** Rebuild only changed job cards, keeping focus and open <details> across polls. */
+function renderAutoJobs(box, jobs, snap) {
+	const focused = document.activeElement;
+	const focusJob = box.contains(focused) ? focused.closest("[data-job]")?.dataset.job : null;
+	const focusAct = focused?.dataset?.act ?? (focused?.tagName === "SUMMARY" ? "summary" : null);
+	const next = jobs.map(job => {
+		const key = JSON.stringify([job, snap.enabled, snap.supported, job.status === "queued" && job.runAt > Date.now()]);
+		const old = auto.items.get(job.id);
+		if (old?.key === key) return old.node;
+		const node = autoJobItem(job, snap);
+		if (old) {
+			// Carry over which detail panels the user opened.
+			const open = [...old.node.querySelectorAll("details")].map(d => d.open);
+			node.querySelectorAll("details").forEach((d, i) => { if (open[i]) d.open = true; });
+		}
+		auto.items.set(job.id, { key, node });
+		return node;
+	});
+	const keep = new Set(next);
+	for (const node of [...box.children]) if (!keep.has(node)) node.remove();
+	next.forEach((node, i) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] ?? null); });
+	if (focusJob && !focused.isConnected) {
+		const card = next.find(n => n.dataset.job === focusJob);
+		const target = card && (focusAct === "summary" ? card.querySelector("summary") : card.querySelector(`[data-act="${focusAct}"]`) ?? card.querySelector("button"));
+		(target ?? $("autonomy-enabled")).focus({ preventScroll: true });
+	}
+}
+
+function renderAutonomy() {
+	const h = autoHost();
+	const snap = auto.snap;
+	$("autonomy-session").textContent = `${h.node ? `${h.node.name} · ` : ""}${h.cwd}`;
+	$("autonomy-session").title = h.cwd;
+
+	// Status banner: loading, failure, or a session that can't run goals yet. Rebuilt only when it changes.
+	const stateBox = $("autonomy-state");
+	const stateKey = JSON.stringify([!!snap, snap?.supported, auto.error, !!snap && !!auto.error, h.restartable, h.busy, h.relayConnected]);
+	if (auto.keys.state !== stateKey) {
+		auto.keys.state = stateKey;
+		stateBox.className = "auto-state";
+		if (!snap && auto.error) {
+			stateBox.classList.add("bad");
+			stateBox.replaceChildren(el("p", {}, auto.error),
+				el("button", { type: "button", onclick: () => { auto.error = null; renderAutonomy(); loadAutonomy(true); } }, t("다시 시도", "Retry")));
+		} else if (!snap) {
+			stateBox.replaceChildren(el("span", { class: "spinner" }), el("p", {}, t("목표를 불러오는 중…", "Loading goals…")));
+		} else if (h.access === "view") {
+			stateBox.classList.add("warn");
+			stateBox.replaceChildren(el("p", {}, t("보기 전용 세션입니다. 목표는 제어 가능한 세션에서 실행하세요.", "This session is read-only. Use a controllable session to run goals.")));
+		} else if (!snap.supported) {
+			stateBox.classList.add("warn");
+			stateBox.replaceChildren(
+				el("p", {}, t("자율 목표 확장의 응답을 기다리고 있습니다. 기존 세션은 한 번 재시작해야 합니다. 추가한 목표는 대기열에 보관됩니다.",
+					"Waiting for the goal extension. Older sessions need one restart. You can add goals now; they stay in the queue.")),
+				h.restartable
+					? el("button", { type: "button", disabled: h.busy !== false, title: h.busy !== false ? t("작업이 끝난 뒤 다시 시작할 수 있습니다", "Restart once the current work finishes") : null,
+						onclick: () => restartForAutonomy(h) }, icon("refresh"), t("세션 재시작", "Restart session"))
+					: el("p", { class: "muted" }, t("tmux 밖에서 실행 중이라 여기서 다시 시작할 수 없습니다. 직접 다시 시작하세요.", "Running outside tmux, so it can't be restarted here. Restart it yourself.")));
+		} else if (!h.relayConnected) {
+			stateBox.classList.add("warn");
+			stateBox.replaceChildren(el("p", {}, t("세션 연결이 끊겨 목표가 진행되지 않습니다. 세션이 다시 연결되어야 이어서 실행됩니다.", "The session is disconnected, so goals can't progress until it reconnects.")));
+		} else stateBox.replaceChildren();
+	}
+	// A failed poll keeps the last snapshot on screen and says so; the next good poll clears only that message.
+	const foot = $("autonomy-error");
+	if (snap && auto.error) {
+		foot.textContent = `${t("새로 고치지 못했습니다", "Couldn't refresh")}: ${auto.error}`;
+		auto.footStale = true;
+	} else if (auto.footStale) {
+		foot.textContent = "";
+		auto.footStale = false;
+	}
+
+	$("autonomy-control").hidden = !snap;
+	$("autonomy-queue-wrap").hidden = !snap;
+	if (!snap) {
+		$("autonomy-approval").hidden = true;
+		$("autonomy-history-wrap").hidden = true;
+		return;
+	}
+
+	const toggle = $("autonomy-enabled");
+	if (!auto.toggling) {
+		toggle.checked = snap.enabled;
+		toggle.disabled = h.access === "view" || (!snap.supported && !snap.enabled);
+	}
+	$("autonomy-add").hidden = h.access === "view";
+	const jobs = snap.jobs;
+	const open = jobs.filter(j => !AUTO_TERMINAL.has(j.status));
+	const history = jobs.filter(j => AUTO_TERMINAL.has(j.status));
+	const nativeKey = JSON.stringify([snap.native, snap.enabled, snap.supported, open.map(j => j.status)]);
+	if (auto.keys.native !== nativeKey) {
+		auto.keys.native = nativeKey;
+		const [nativeText, nativeTone] = { active: [t("Goal 모드 실행 중", "Goal mode active"), "busy"], paused: [t("Goal 모드 일시정지", "Goal mode paused"), "warn"] }[snap.native]
+			?? [t("Goal 모드 꺼짐", "Goal mode off"), ""];
+		const queued = open.filter(j => j.status === "queued").length;
+		const paused = open.some(j => j.status === "paused");
+		$("autonomy-native").replaceChildren(
+			el("span", { class: `pill ${nativeTone}` }, snap.native === "active" && el("span", { class: "dot" }), nativeText),
+			el("span", {}, en ? `${open.length} in queue · ${history.length} in history` : `대기열 ${open.length}개 · 기록 ${history.length}개`),
+			snap.enabled && paused ? el("span", { class: "hint" }, t("일시정지한 목표는 ‘재개’를 눌러야 다시 실행됩니다.", "Paused goals continue only after you press Resume.")) : "",
+			!snap.enabled && queued > 0 ? el("span", { class: "hint" }, t("자율 실행이 꺼져 있어 대기 중인 목표가 보류되어 있습니다. 켜야 시작됩니다.", "Autonomous run is off, so queued goals are on hold until you turn it on.")) : "");
+	}
+
+	const approval = snap.approval;
+	$("autonomy-approval").hidden = !approval;
+	if (approval && auto.keys.approval !== approval.id) {
+		auto.keys.approval = approval.id;
+		$("autonomy-approval-tool").replaceChildren(t("도구", "Tool"), el("code", {}, approval.tool),
+			h.node ? el("span", { class: "badge node" }, icon("laptop"), h.node.name) : "");
+		$("autonomy-approval-prompt").textContent = approval.prompt;
+		$("autonomy-approval").querySelector(".auto-approval-actions").hidden = !approval.remote;
+		$("autonomy-approval").querySelector("p").textContent = approval.remote
+			? t("내용을 확인하세요. 승인은 이 요청 한 번에만 적용됩니다.", "Review the request. Approval applies only to this call.")
+			: t("세션에서 직접 확인해야 하는 요청입니다. 세션 화면에서 전체 내용을 확인하고 응답하세요.", "This request needs local review. Open the session to inspect and answer it.");
+	} else if (!approval) auto.keys.approval = null;
+
+	const queueBox = $("autonomy-queue");
+	if (open.length) renderAutoJobs(queueBox, open, snap);
+	else if (!queueBox.querySelector(".auto-empty")) {
+		const hadFocus = queueBox.contains(document.activeElement);
+		queueBox.replaceChildren(el("p", { class: "auto-empty" }, t("대기 중인 목표가 없습니다. 아래에서 새 목표를 추가하세요.", "No goals in the queue. Add one below.")));
+		if (hadFocus) $("autonomy-enabled").focus({ preventScroll: true });
+	}
+	$("autonomy-history-wrap").hidden = !history.length;
+	renderAutoJobs($("autonomy-history"), history, snap);
+	const live = new Set(jobs.map(j => j.id));
+	for (const id of auto.items.keys()) if (!live.has(id)) auto.items.delete(id);
+}
+
+async function restartForAutonomy(h) {
+	if (!await askAction(t("세션 재시작", "Restart session"), en ? `${hostName(h)}\nThe session restarts so it can run autonomous goals. The conversation and the goal queue are kept.` : `${hostName(h)}\n자율 목표를 실행할 수 있도록 세션을 다시 시작합니다. 대화와 목표 대기열은 유지됩니다.`)) return;
+	try {
+		await api(hostUrl(h, "restart"), { body: {} });
+		toast(`${t("다시 시작했습니다", "Restarted")}: ${hostName(h)}`);
+	} catch (err) {
+		toast(autonomyMessage(err), true);
+	}
+	await refresh();
+	if (autoDialog.open) loadAutonomy(true);
+}
+
+$("autonomy-enabled").addEventListener("change", async ev => {
+	const toggle = ev.currentTarget;
+	const on = toggle.checked;
+	const snap = auto.snap;
+	auto.toggling = true;
+	if (!on && snap?.jobs.some(j => AUTO_ACTIVE.has(j.status))
+		&& !await askAction(t("자율 실행 끄기", "Turn off autonomous run"), t("실행 중인 목표가 일시정지됩니다. 다시 켠 뒤 ‘재개’를 눌러야 이어서 실행됩니다.", "The running goal will pause. After turning this back on, press Resume to continue it."))) {
+		toggle.checked = true;
+		auto.toggling = false;
+		return;
+	}
+	const error = await autonomyAction({ action: on ? "enable" : "disable" }, toggle);
+	auto.toggling = false;
+	if (error) {
+		$("autonomy-error").textContent = error;
+		toggle.checked = auto.snap?.enabled ?? !on;
+		loadAutonomy(true);
+	} else if (auto.snap) {
+		toggle.checked = auto.snap.enabled;
+		toast(on ? t("자율 실행을 켰습니다", "Autonomous run turned on") : t("자율 실행을 껐습니다", "Autonomous run turned off"));
+	}
+	toggle.focus({ preventScroll: true });
+});
+
+for (const [button, action] of [["autonomy-approve", "approve"], ["autonomy-deny", "deny"]]) {
+	$(button).addEventListener("click", async ev => {
+		const id = auto.keys.approval;
+		if (!id) return;
+		const other = $(action === "approve" ? "autonomy-deny" : "autonomy-approve");
+		other.disabled = true;
+		const error = await autonomyAction({ action, id }, ev.currentTarget);
+		other.disabled = false;
+		if (error) $("autonomy-error").textContent = error;
+		else {
+			toast(action === "approve" ? t("이번 요청을 승인했습니다", "Approved this request") : t("요청을 거부했습니다", "Request denied"));
+			$("autonomy-enabled").focus({ preventScroll: true });
+		}
+	});
+}
+
+$("auto-objective").addEventListener("input", updateAutoCounts);
+$("auto-criteria").addEventListener("input", updateAutoCounts);
+
+$("autonomy-form").addEventListener("submit", async ev => {
+	ev.preventDefault();
+	const msg = $("autonomy-form-error");
+	const objective = $("auto-objective").value.trim();
+	const criteria = $("auto-criteria").value.trim();
+	msg.textContent = "";
+	if (!objective) { msg.textContent = t("목표를 입력하세요", "Enter an objective."); $("auto-objective").focus(); return; }
+	if (!criteria) { msg.textContent = t("완료 기준을 입력하세요", "Enter the completion criteria."); $("auto-criteria").focus(); return; }
+	const when = $("auto-runat").value;
+	const runAt = when ? new Date(when).getTime() : 0;
+	if (when && (!Number.isFinite(runAt) || runAt < Date.now() - 60_000)) {
+		msg.textContent = t("시작 시각은 지금 이후여야 합니다", "Choose a start time in the future.");
+		$("auto-runat").focus();
+		return;
+	}
+	const body = {
+		action: "add", objective, criteria,
+		tokenBudget: Number($("auto-tokens").value), minutes: Number($("auto-minutes").value),
+		maxCost: Number($("auto-cost").value), retries: Number($("auto-retries").value),
+		runAt, repeat: $("auto-repeat").value,
+	};
+	const error = await autonomyAction(body, $("autonomy-submit"));
+	if (error) { msg.textContent = error; return; }
+	resetAutonomyForm();
+	$("auto-runat").min = localInputValue(Date.now());
+	toast(auto.snap?.enabled && auto.snap.supported ? t("대기열에 추가했습니다", "Added to the queue")
+		: auto.snap?.enabled ? t("대기열에 추가했습니다. 세션을 다시 시작하면 실행됩니다", "Added to the queue. It runs after the session restarts")
+		: t("대기열에 추가했습니다. 자율 실행을 켜야 시작됩니다", "Added to the queue. Turn on autonomous run to start"));
+	if (!matchMedia("(pointer: coarse)").matches) $("auto-objective").focus({ preventScroll: true });
+});
 
 // ---------- session resume ----------
 
@@ -3249,6 +3852,11 @@ function openNotificationItem(n) {
 	const h = notifHost(n);
 	if (!h) {
 		toast(t("이 세션은 이미 종료되었습니다. '세션 재개'에서 다시 열 수 있습니다", "This session has already ended. You can reopen it from 'Resume session'"), true);
+		return;
+	}
+	if (n.autonomy) {
+		notifyDialog.close();
+		openAutonomy(h);
 		return;
 	}
 	if (n.kind === "plan" && h.planReview) {

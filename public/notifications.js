@@ -7,6 +7,16 @@ function englishNotification(item) {
 		item.body = "Notifications are working.";
 		return;
 	}
+	const goal = {
+		"목표 시작": "Goal started", "목표 완료": "Goal completed", "목표 한도 도달": "Goal limit reached",
+		"목표 취소": "Goal cancelled", "목표 실패": "Goal failed", "목표 일시정지": "Goal paused",
+		"목표 재시도 대기": "Goal retry pending", "목표 진행": "Goal progress", "실행 승인 필요": "Approval needed",
+	};
+	const prefix = item.title?.split(" · ", 1)[0];
+	if (Object.hasOwn(goal, prefix)) {
+		item.title = goal[prefix] + item.title.slice(prefix.length);
+		return;
+	}
 	if (item.kind === "input") {
 		item.title = item.title?.replace(/^입력 필요 · /, "Input needed · ");
 		if (item.body === "세션이 답을 기다리고 있습니다.") item.body = "This session is waiting for your reply.";
