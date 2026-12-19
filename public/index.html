@@ -1862,8 +1862,12 @@ function sessionMenu(button, h, attach) {
 	panel.scrollIntoView({ block: "nearest" });
 }
 
+function attachCommand(name, socket) {
+	return `tmux${socket ? ` -L ${socket}` : ""} attach -t ${name}`;
+}
+
 function hostRow(h) {
-	const attach = h.tmux && !h.node ? `tmux attach -t ${h.tmux}` : null;
+	const attach = h.tmux && !h.node ? attachCommand(h.tmux, h.tmuxSocket) : null;
 	const isView = h.access === "view";
 	const model = h.model ? `${h.model.provider}/${h.model.id}` : "";
 	const name = hostName(h);
@@ -1916,7 +1920,7 @@ function hostRow(h) {
 }
 
 function pendingRow(name, p) {
-	const attach = `tmux attach -t ${name}`;
+	const attach = attachCommand(name, p.tmuxSocket);
 	return el("article", { class: "card pending" + (p.expired ? " expired" : "") },
 		el("div", { class: "card-top" },
 			p.expired
@@ -2183,7 +2187,7 @@ $("new-session").addEventListener("submit", async ev => {
 			}
 			res = await api("/api/sessions", { body: { ...body, createDir: true } });
 		}
-		state.pending.set(res.tmux, { cwd: res.cwd, createdAt: Date.now(), expired: false, node: node?.name ?? null });
+		state.pending.set(res.tmux, { cwd: res.cwd, tmuxSocket: res.tmuxSocket, createdAt: Date.now(), expired: false, node: node?.name ?? null });
 		if (res.created) toast(en ? `Created directory: ${res.cwd}` : `디렉터리를 새로 만들었습니다: ${res.cwd}`);
 		form.reset();
 		fillModelSelect($("new-model"), "", t("기본 모델 (설정값)", "Default model (settings)"));
@@ -3641,7 +3645,7 @@ async function resumeSession(s) {
 	$("resume-error").textContent = "";
 	try {
 		const res = await api("/api/sessions/resume", { body: { id: s.id, force: s.state === "maybe" } });
-		state.pending.set(res.tmux, { cwd: res.cwd, createdAt: Date.now(), expired: false });
+		state.pending.set(res.tmux, { cwd: res.cwd, tmuxSocket: res.tmuxSocket, createdAt: Date.now(), expired: false });
 		resumeDialog.close();
 		toast(`${t("세션을 재개합니다", "Resuming session")}: ${label}`);
 		render();

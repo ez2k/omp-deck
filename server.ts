@@ -133,6 +133,8 @@ interface Host {
 	busy: boolean | null;
 	access: "view" | "control";
 	tmux?: string | null;
+	/** Dedicated tmux server; absent for sessions already running on the default server. */
+	tmuxSocket?: string;
 	/** In a tmux pane, so it can be restarted in place. */
 	restartable?: boolean;
 	/** Still running an omp binary that `omp update` has since replaced. */
@@ -190,12 +192,18 @@ interface TmuxPane {
 	session: string;
 	paneId: string;
 	panePid: number;
+	socket?: string;
 }
 
-/** Every tmux pane keyed by its root pid; empty when no tmux server runs. */
-async function tmuxPanes(): Promise<Map<number, TmuxPane>> {
+// Pane ids are local to a tmux server: every new server starts with %0.
+function tmuxArgs(socket?: string) {
+	return socket ? ["tmux", "-L", socket] : ["tmux"];
+}
+
+/** Every pane on one server, keyed by its root pid. */
+async function tmuxPanes(socket?: string): Promise<Map<number, TmuxPane>> {
 	const panes = new Map<number, TmuxPane>();
-	const proc = Bun.spawn(["tmux", "list-panes", "-a", "-F", "#{pane_pid} #{pane_id} #{session_name}"], {
+	const proc = Bun.spawn([...tmuxArgs(socket), "list-panes", "-a", "-F", "#{pane_pid} #{pane_id} #{session_name}"], {
 		stdout: "pipe",
 		stderr: "ignore",
 	});
@@ -203,7 +211,7 @@ async function tmuxPanes(): Promise<Map<number, TmuxPane>> {
 	if (code !== 0) return panes;
 	for (const line of out.split("\n")) {
 		const m = /^(\d+) (%\d+) (.+)$/.exec(line);
-		if (m) panes.set(Number(m[1]), { panePid: Number(m[1]), paneId: m[2]!, session: m[3]! });
+		if (m) panes.set(Number(m[1]), { panePid: Number(m[1]), paneId: m[2]!, session: m[3]!, socket });
 	}
 	return panes;
 }
@@ -261,6 +269,30 @@ async function hostBinary(pid: number, current: { dev: number; ino: number } | n
 	return { stale, runningVersion: runningVersionCache.get(pid) ?? null };
 }
 
+// Dashboard-owned servers have one exec'd pane. Rediscover them after a dashboard restart,
+// but don't spawn a tmux client per idle session on every dashboard poll. Mutations always
+// re-query the selected server and match the live pid before targeting its pane.
+const privatePanes = new Map<string, TmuxPane>();
+const tmuxDir = path.join(process.env.TMUX_TMPDIR || "/tmp", `tmux-${process.getuid!()}`);
+async function addPrivatePanes(panes: Map<number, TmuxPane>, hosts: Host[]) {
+	const sockets = await fs.readdir(tmuxDir, { withFileTypes: true }).catch(() => [] as Dirent[]);
+	const live = new Set(hosts.map(h => h.pid));
+	for (const [socket, pane] of privatePanes) if (!live.has(pane.panePid)) privatePanes.delete(socket);
+	await Promise.all(sockets.map(async entry => {
+		const socket = entry.name;
+		if (!entry.isSocket() || !/^omp-web-[0-9a-f]{16}$/.test(socket)) return;
+		const cached = privatePanes.get(socket);
+		if (cached) {
+			panes.set(cached.panePid, cached);
+			return;
+		}
+		for (const [pid, pane] of await tmuxPanes(socket)) {
+			panes.set(pid, pane);
+			if (live.has(pid) && pane.session === socket) privatePanes.set(socket, pane);
+		}
+	}));
+}
+
 let hostsInFlight: Promise<Host[]> | null = null;
 function listHosts(): Promise<Host[]> {
 	hostsInFlight ??= (async () => {
@@ -270,10 +302,12 @@ function listHosts(): Promise<Host[]> {
 				tmuxPanes(),
 				fs.stat(OMP_BIN!).catch(() => null),
 			]);
+			await addPrivatePanes(panes, hosts);
 			await Promise.all(
 				hosts.map(async h => {
 					const pane = await tmuxPaneForPid(h.pid, panes);
 					h.tmux = pane?.session.startsWith(TMUX_PREFIX) ? pane.session : null;
+					h.tmuxSocket = pane?.socket;
 					h.restartable = pane !== null;
 					Object.assign(h, await hostBinary(h.pid, current));
 				}),
@@ -578,8 +612,8 @@ function logRestart(message: string): void {
 	console.log(`[세션 업데이트] ${message}`);
 }
 
-async function tmux(args: string[]): Promise<void> {
-	const proc = Bun.spawn(["tmux", ...args], { stdout: "ignore", stderr: "pipe" });
+async function tmux(pane: TmuxPane, args: string[]): Promise<void> {
+	const proc = Bun.spawn([...tmuxArgs(pane.socket), ...args], { stdout: "ignore", stderr: "pipe" });
 	const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 	if (code !== 0) throw new Error(`tmux ${args[0]} 실패: ${stderr.trim()}`);
 }
@@ -638,9 +672,9 @@ async function findSessionFile(sessionId: string, argv: string[]): Promise<strin
 }
 
 /** Whether the pane's own process has exited (kept by remain-on-exit); a wrapping `sh -c` may take a moment. */
-async function paneEnded(paneId: string): Promise<boolean> {
+async function paneEnded(pane: TmuxPane): Promise<boolean> {
 	for (let i = 0; i < 8; i++) {
-		const proc = Bun.spawn(["tmux", "display-message", "-p", "-t", paneId, "#{pane_dead}"], { stdout: "pipe", stderr: "ignore" });
+		const proc = Bun.spawn([...tmuxArgs(pane.socket), "display-message", "-p", "-t", pane.paneId, "#{pane_dead}"], { stdout: "pipe", stderr: "ignore" });
 		const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
 		if (code !== 0) throw new Error("tmux 창이 사라졌습니다");
 		if (out.trim() === "1") return true;
@@ -654,7 +688,7 @@ async function restartHost(host: Host, reason: string): Promise<void> {
 	if (restarting.has(host.instanceId)) throw new Error("이미 재시작하는 중입니다");
 	restarting.add(host.instanceId);
 	try {
-		const pane = await tmuxPaneForPid(host.pid, await tmuxPanes());
+		const pane = await tmuxPaneForPid(host.pid, await tmuxPanes(host.tmuxSocket));
 		if (!pane) throw new Error("tmux 밖에서 실행 중이라 자동으로 재시작할 수 없습니다");
 		const cwd = await fs.readlink(`/proc/${host.pid}/cwd`);
 		const argv = (await fs.readFile(`/proc/${host.pid}/cmdline`, "utf8")).split("\0").filter(Boolean);
@@ -662,7 +696,7 @@ async function restartHost(host: Host, reason: string): Promise<void> {
 		logRestart(`${name}: ${reason} — 재시작합니다 (${host.runningVersion ?? "이전 버전"} → 새 버전)`);
 
 		// Keep the pane (and its tmux session) alive after omp exits so it can be respawned in place.
-		await tmux(["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "on"]);
+		await tmux(pane, ["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "on"]);
 		try {
 			process.kill(host.pid, "SIGTERM");
 			if (!(await waitForExit(host.pid))) throw new Error("omp가 20초 안에 종료되지 않았습니다");
@@ -672,13 +706,13 @@ async function restartHost(host: Host, reason: string): Promise<void> {
 			const cmd = restartCommand(argv, host, sessionFile);
 			// omp ran as the pane itself or under `sh -c` (the pane ends with it): start it in its place.
 			// Under an interactive shell the pane lives on: type the command back into it.
-			if (await paneEnded(pane.paneId)) await tmux(["respawn-pane", "-t", pane.paneId, "-c", cwd, `exec ${cmd}`]);
+			if (await paneEnded(pane)) await tmux(pane, ["respawn-pane", "-t", pane.paneId, "-c", cwd, `exec ${cmd}`]);
 			else {
-				await tmux(["send-keys", "-t", pane.paneId, "-l", `cd ${shellQuote(cwd)} && ${cmd}`]);
-				await tmux(["send-keys", "-t", pane.paneId, "Enter"]);
+				await tmux(pane, ["send-keys", "-t", pane.paneId, "-l", `cd ${shellQuote(cwd)} && ${cmd}`]);
+				await tmux(pane, ["send-keys", "-t", pane.paneId, "Enter"]);
 			}
 		} finally {
-			await tmux(["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "off"]).catch(() => {});
+			await tmux(pane, ["set-option", "-p", "-t", pane.paneId, "remain-on-exit", "off"]).catch(() => {});
 		}
 		logRestart(`${name}: 새 버전으로 다시 시작했습니다 (tmux ${pane.session})`);
 	} catch (err) {
@@ -1224,8 +1258,8 @@ const TITLE_MAX = 80;
 const RENAME_WAIT_MS = 15_000;
 
 /** Text in the omp TUI composer (the line after `╰─`), so a rename never mixes with a half-typed prompt. */
-async function composerText(paneId: string): Promise<string | null> {
-	const proc = Bun.spawn(["tmux", "capture-pane", "-p", "-t", paneId], { stdout: "pipe", stderr: "ignore" });
+async function composerText(pane: TmuxPane): Promise<string | null> {
+	const proc = Bun.spawn([...tmuxArgs(pane.socket), "capture-pane", "-p", "-t", pane.paneId], { stdout: "pipe", stderr: "ignore" });
 	const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
 	if (code !== 0) return null;
 	const line = out.split("\n").findLast(l => l.trimStart().startsWith("╰─"));
@@ -1251,13 +1285,13 @@ async function renameHost(instanceId: string, req: Request): Promise<Response> {
 		const r = await nodeCommand(host.node.id, "rename", { instanceId, title });
 		if (!r.ok) return json({ error: r.error }, 409);
 	} else {
-		const pane = await tmuxPaneForPid(host.pid, await tmuxPanes());
+		const pane = await tmuxPaneForPid(host.pid, await tmuxPanes(host.tmuxSocket));
 		if (!pane) return json({ error: "tmux 밖에서 실행 중이라 제목을 바꿀 수 없습니다" }, 409);
-		const typed = await composerText(pane.paneId);
+		const typed = await composerText(pane);
 		if (typed === null) return json({ error: "세션 입력창을 찾을 수 없습니다 (다른 화면이 열려 있을 수 있습니다)" }, 409);
 		if (typed) return json({ error: "터미널 입력창에 작성 중인 내용이 있어 제목을 바꿀 수 없습니다" }, 409);
-		await tmux(["send-keys", "-t", pane.paneId, "-l", `/rename ${title}`]);
-		await tmux(["send-keys", "-t", pane.paneId, "Enter"]);
+		await tmux(pane, ["send-keys", "-t", pane.paneId, "-l", `/rename ${title}`]);
+		await tmux(pane, ["send-keys", "-t", pane.paneId, "Enter"]);
 	}
 	// omp may prefix a generated card (`<icon> CODE: `), so wait for any change rather than an exact match.
 	const deadline = Date.now() + RENAME_WAIT_MS;
@@ -1450,16 +1484,16 @@ async function sendToSession(h: Host, text: string): Promise<Response> {
 	}
 	if (h.node) return json({ error: "이 원격 세션은 다시 시작해야 대시보드에서 지시를 받을 수 있습니다" }, 409);
 	if (h.busy !== false || h.inputRequired) return json({ error: "이 세션은 작업 중이라 끝난 뒤 보낼 수 있습니다" }, 409);
-	const pane = await tmuxPaneForPid(h.pid, await tmuxPanes());
+	const pane = await tmuxPaneForPid(h.pid, await tmuxPanes(h.tmuxSocket));
 	if (!pane) return json({ error: "tmux 밖에서 실행 중이라 보낼 수 없습니다" }, 409);
-	const typed = await composerText(pane.paneId);
+	const typed = await composerText(pane);
 	if (typed === null) return json({ error: "세션 입력창을 찾을 수 없습니다 (다른 화면이 열려 있을 수 있습니다)" }, 409);
 	if (typed) return json({ error: "터미널 입력창에 작성 중인 내용이 있어 보낼 수 없습니다" }, 409);
 	// A bracketed paste keeps line breaks inside the message instead of submitting at each one.
-	const load = Bun.spawn(["tmux", "load-buffer", "-b", "omp-web-bot", "-"], { stdin: new TextEncoder().encode(text), stdout: "ignore", stderr: "ignore" });
+	const load = Bun.spawn([...tmuxArgs(pane.socket), "load-buffer", "-b", "omp-web-bot", "-"], { stdin: new TextEncoder().encode(text), stdout: "ignore", stderr: "ignore" });
 	if ((await load.exited) !== 0) return json({ error: "tmux 버퍼에 넣지 못했습니다" }, 502);
-	await tmux(["paste-buffer", "-p", "-d", "-b", "omp-web-bot", "-t", pane.paneId]);
-	await tmux(["send-keys", "-t", pane.paneId, "Enter"]);
+	await tmux(pane, ["paste-buffer", "-p", "-d", "-b", "omp-web-bot", "-t", pane.paneId]);
+	await tmux(pane, ["send-keys", "-t", pane.paneId, "Enter"]);
 	return json({ ok: true, delivered: "보냈습니다" });
 }
 
@@ -2346,16 +2380,17 @@ async function createSession(req: Request): Promise<Response> {
 
 /** Launch `omp --config <overlay><extraArgs>` in a detached tmux session rooted at `cwd`. */
 async function startOmpInTmux(cwd: string, extraArgs: string, extra: Record<string, unknown> = {}): Promise<Response> {
-	const name = TMUX_PREFIX + Date.now().toString(36);
+	// A shared tmux server disconnects every session if it dies. Give each local host its own.
+	const name = TMUX_PREFIX + crypto.randomBytes(8).toString("hex");
 	// `exec`: omp is the pane's process (no `sh -c` left waiting), so a restart can respawn the pane in place.
 	const cmd = `exec ${shellQuote(OMP_BIN!)} --config ${shellQuote(OVERLAY_PATH)}${extraArgs}`;
-	const proc = Bun.spawn(["tmux", "new-session", "-d", "-s", name, "-c", cwd, "-x", "200", "-y", "50", cmd], {
+	const proc = Bun.spawn([...tmuxArgs(name), "new-session", "-d", "-s", name, "-c", cwd, "-x", "200", "-y", "50", cmd], {
 		stdout: "ignore",
 		stderr: "pipe",
 	});
 	const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 	if (code !== 0) return json({ error: `tmux 실행 실패: ${stderr.trim()}` }, 502);
-	return json({ tmux: name, cwd, ...extra }, 201);
+	return json({ tmux: name, tmuxSocket: name, cwd, ...extra }, 201);
 }
 
 // ---------- session resume ----------
