@@ -133,6 +133,18 @@ main { width: calc(100% - 2 * var(--gutter)); padding: 30px 0 calc(5rem + env(sa
 .u-name svg.i { width: 21px; height: 21px; color: var(--meter); stroke-width: 2.4; }
 .u-meters { display: flex; gap: 18px; margin-top: 11px; }
 .usage-chip.anthropic { --meter: light-dark(#e07b50, #f59468); }
+.reauth-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 5px; font-size: 13px; color: var(--warn); overflow-wrap: anywhere; }
+.usage-chip .reauth-row { margin-top: 11px; }
+.reauth-row button { padding: 4px 10px; min-height: 34px; font-size: 13px; }
+#reauth-body { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 14px; font-size: 14px; line-height: 1.6; }
+#reauth-body p { margin: 0; overflow-wrap: anywhere; }
+#reauth-body .field { display: grid; gap: 14px; min-width: 0; }
+#reauth-body .msg { color: var(--err); }
+#reauth-body .msg:empty { display: none; }
+#reauth-body a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; background: var(--accent); color: #fff; border-radius: 9px; font-weight: 650; text-decoration: none; }
+#reauth-body form, #reauth-body label { display: grid; gap: 8px; min-width: 0; }
+#reauth-body input { width: 100%; min-width: 0; }
+#reauth-body code { overflow-wrap: anywhere; user-select: all; }
 .u-meter { display: grid; grid-template-columns: 1fr auto; flex: 1; gap: 5px; color: var(--muted); font-size: 13px; }
 .u-pct { font-weight: 650; color: var(--fg); }
 .u-bar { grid-column: 1/-1; height: 5px; background: var(--surface); border-radius: 4px; overflow: hidden; }
@@ -769,6 +781,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	.u-name { flex-wrap: wrap; gap: 2px 4px; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 	.u-name svg.i { width: 14px; height: 14px; }
 	.u-acct { flex-basis: 100%; font-size: 11px; }
+	.usage-chip .reauth-row { margin: 0; font-size: 12px; }
 	.u-meters { margin: 0; gap: 6px 10px; min-width: 0; flex-wrap: wrap; }
 	.u-meter { flex: 1 1 auto; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 4px; font-variant-numeric: tabular-nums; }
 	.u-meter > :first-child { overflow-wrap: anywhere; }
@@ -1276,6 +1289,14 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	</div>
 </dialog>
 
+<dialog id="reauth-dialog" class="modal">
+	<div class="dlg-head">
+		<h2 id="reauth-title"></h2>
+		<button type="button" class="ghost icon" data-close aria-label="닫기">✕</button>
+	</div>
+	<div class="dlg-body" id="reauth-body"></div>
+</dialog>
+
 <dialog id="unlock-dialog" class="modal">
 	<div class="dlg-head">
 		<h2 id="unlock-title">화면 잠금 해제</h2>
@@ -1526,6 +1547,8 @@ const state = {
 	accountBlocked: {}, // account key -> { reason, until } while omp routes around it
 	accountsByCwd: {}, // project folder -> { provider: key } (the last choice there)
 	usageByEmail: {}, // provider/email -> usage limits for the account pickers
+	usage: [],
+	expired: [],
 	cardRevision: 0,
 	nodes: [], // remote computers (see /api/nodes)
 	serverOmpVersion: null,
@@ -2216,21 +2239,42 @@ function usageMeter(l) {
 		left !== null && el("span", { class: "u-reset" }, shortUntil(left), el("span", { class: "remaining" }, t(" 남음", " left"))));
 }
 
-async function loadUsage() {
-	if (document.hidden) return;
-	const box = $("usage");
+function needsLogin(provider, email) {
+	return !!email && state.expired.some(a => a.provider === provider && a.email.toLowerCase() === email.toLowerCase());
+}
+
+function loginNotice(account, withEmail = false) {
+	const label = t("재로그인 필요", "Sign-in required");
+	return el("div", { class: "reauth-row" },
+		el("span", {}, withEmail ? `${account.email} · ${label}` : label),
+		el("button", { type: "button", onclick: () => openReauth(account) }, t("재로그인", "Sign in again")));
+}
+
+function renderUsage() {
+	const providers = state.usage.filter(p => !needsLogin(p.provider, p.account));
+	for (const a of state.expired) {
+		const name = a.provider === "openai-codex" ? "Codex" : PROVIDER_NAMES[a.provider] ?? a.provider;
+		providers.push({ provider: a.provider, account: a.email, name, expired: a });
+	}
+	$("usage").replaceChildren(...providers.map(p =>
+		el("div", { class: `usage-chip ${p.provider}`, title: [p.name, p.account, p.plan && (en ? `Plan ${p.plan}` : `플랜 ${p.plan}`)].filter(Boolean).join(" · ") },
+			el("div", { class: "u-name" }, icon(p.provider === "anthropic" ? "spark" : "console"), p.name,
+				p.account && el("span", { class: "u-acct" }, p.account)),
+			p.expired ? loginNotice(p.expired) : el("div", { class: "u-meters" }, ...p.limits.map(usageMeter)))));
+	$("limits").hidden = !providers.length;
+}
+
+async function loadUsage(force = false) {
+	if (document.hidden && !force) return;
 	try {
 		const { providers } = await api("/api/usage");
+		state.usage = providers;
 		state.usageByEmail = Object.fromEntries(providers.filter(p => p.account).map(p => [`${p.provider}/${p.account}`, p.limits]));
-		box.replaceChildren(...providers.map(p =>
-			el("div", { class: `usage-chip ${p.provider}`, title: [p.name, p.account, p.plan && (en ? `Plan ${p.plan}` : `플랜 ${p.plan}`)].filter(Boolean).join(" · ") },
-				el("div", { class: "u-name" }, icon(p.provider === "anthropic" ? "spark" : "console"), p.name,
-					p.account && el("span", { class: "u-acct" }, p.account)),
-				el("div", { class: "u-meters" }, ...p.limits.map(usageMeter)))));
-		$("limits").hidden = !providers.length;
 	} catch {
-		$("limits").hidden = true;
+		state.usage = [];
+		state.usageByEmail = {};
 	}
+	renderUsage();
 }
 
 async function refresh() {
@@ -2858,14 +2902,18 @@ function openModelDialog(h) {
 	$("model-error").textContent = "";
 	fillModelSelect($("chg-model"), current, "");
 	useModelDefaults("chg", true);
+	renderChangeAccounts(h, h.accountChoice ?? {});
+	modelDialog.showModal();
+}
+
+function renderChangeAccounts(h, choice) {
 	// A session started before account choice existed takes it by restarting (the conversation continues).
-	renderAccountSelects($("chg-accounts"), h.accountChoice ?? {}, {
+	renderAccountSelects($("chg-accounts"), choice, {
 		active: h.accounts ?? {},
 		disabledReason: h.accountControl || h.restartable ? null : t("tmux 밖에서 실행 중이라 계정을 바꿀 수 없습니다", "Running outside tmux, so the account can't be changed"),
 		note: h.accountControl ? null : t("계정을 바꾸면 이 세션이 한 번 다시 시작됩니다. 대화는 그대로 이어지고, 작업 중이면 끝난 뒤에 바꿀 수 있습니다.", "Changing the account restarts this session once. The conversation continues; if it is working, you can change it once it finishes."),
 	});
 	syncModelAccess($("chg-model"), $("chg-accounts"));
-	modelDialog.showModal();
 }
 
 // ---------- per-model defaults and read-only omp routing ----------
@@ -3023,11 +3071,11 @@ rulesDialog.onclose = () => rulesRequest?.abort();
 
 // ---------- accounts: pick which logged-in account a session / project uses ----------
 
-/** Providers with more than one logged-in account (only those have anything to choose). */
+/** Keep providers visible when one of their accounts needs a new login. */
 function choosableProviders() {
 	const counts = {};
 	for (const a of state.accounts) counts[a.provider] = (counts[a.provider] ?? 0) + 1;
-	return Object.keys(counts).filter(p => counts[p] > 1);
+	return [...new Set([...Object.keys(counts).filter(p => counts[p] > 1), ...state.expired.map(a => a.provider)])];
 }
 
 function accountUsageText(provider, email) {
@@ -3043,19 +3091,22 @@ function accountUsageText(provider, email) {
  * account serving a running session.
  */
 function renderAccountSelects(box, choice, { disabledReason = null, note = null, active = {} } = {}) {
-	box.replaceChildren(...choosableProviders().map(provider => {
+	box.replaceChildren(...choosableProviders().flatMap(provider => {
+		const expired = state.expired.filter(a => a.provider === provider);
 		const sel = el("select", { "data-provider": provider, disabled: !!disabledReason },
 			el("option", { value: "" }, t("자동 (사용량을 보고 omp가 선택)", "Auto (omp picks by usage)")),
+			...expired.map(a => el("option", { disabled: true, value: "" }, `${a.email} — ${t("재로그인 필요", "sign-in required")}`)),
 			...state.accounts.filter(a => a.provider === provider).map(a => {
 				const b = state.accountBlocked[a.key];
 				return el("option", { value: a.key, "data-blocked": b ? "1" : null },
 					`${a.email}${b ? (en ? ` — unavailable: ${b.reason} (until ${blockUntilText(b.until)})` : ` — 사용 불가: ${b.reason} (${blockUntilText(b.until)}까지)`) : accountUsageText(provider, a.email)}${active[provider] === a.key ? t(" · 지금 사용 중", " · in use now") : ""}`);
 			}));
 		sel.value = choice[provider] ?? "";
+		if (sel.selectedIndex < 0) sel.selectedIndex = 0;
 		sel.dataset.initial = sel.value;
 		const hint = disabledReason ?? note;
-		return el("label", { "data-account": provider }, el("span", {}, `${PROVIDER_NAMES[provider] ?? provider} ${t("계정", "account")}`), sel,
-			hint && el("small", { class: "muted" }, hint));
+		return [el("label", { "data-account": provider }, el("span", {}, `${PROVIDER_NAMES[provider] ?? provider} ${t("계정", "account")}`), sel,
+			hint && el("small", { class: "muted" }, hint)), ...expired.map(a => loginNotice(a, true))];
 	}));
 }
 
@@ -3074,7 +3125,7 @@ function syncModelAccess(modelSel, box) {
 	const provider = modelSel.value.split("/")[0];
 	const single = state.accounts.filter(a => a.provider === provider);
 	box.querySelector(".account-info")?.remove();
-	if (single.length === 1) {
+	if (single.length === 1 && !state.expired.some(a => a.provider === provider)) {
 		box.prepend(el("div", { class: "account-info current" },
 			el("b", {}, `${PROVIDER_NAMES[provider] ?? provider} ${t("계정", "account")}`), single[0].email));
 	}
@@ -3138,29 +3189,151 @@ function accountRow(h) {
 	// A pinned account omp routes around (blocked) leaves the session on another one: say which and why.
 	const blocked = pinnedKey && pinnedKey !== key ? state.accountBlocked[pinnedKey] : null;
 	const pinnedName = pinnedKey?.replace(/^email:|\|org:.*$/g, "");
-	return el("div", { class: "meta-row", title: blocked
+	const expiredName = needsLogin(provider, pinnedName) ? pinnedName : needsLogin(provider, email) ? email : "";
+	const loginHint = expiredName && `${expiredName} · ${t("재로그인 필요", "Sign-in required")}`;
+	return el("div", { class: "meta-row", title: loginHint || (blocked
 		? (en ? `Chosen account ${pinnedName}: ${blocked.reason} (using another account until ${blockUntilText(blocked.until)})` : `고른 계정 ${pinnedName}: ${blocked.reason} (${blockUntilText(blocked.until)}까지 다른 계정 사용)`)
-		: pinned ? t("고른 계정 (한도에 걸리면 omp가 잠시 다른 계정을 씀)", "Chosen account (omp briefly uses another if it hits a limit)") : t("자동: omp가 사용량을 보고 고른 계정", "Auto: account picked by omp from usage") },
+		: pinned ? t("고른 계정 (한도에 걸리면 omp가 잠시 다른 계정을 씀)", "Chosen account (omp briefly uses another if it hits a limit)") : t("자동: omp가 사용량을 보고 고른 계정", "Auto: account picked by omp from usage")) },
 		icon("person"),
 		el("button", { type: "button", class: "model-btn", disabled: !h.accountControl && !h.restartable,
 			title: h.accountControl ? t("계정 바꾸기", "Change account") : t("계정 바꾸기 (세션이 한 번 다시 시작됩니다)", "Change account (the session restarts once)"),
 			onclick: () => openModelDialog(h) },
 			el("span", { class: "v" }, email),
-			el("span", { class: blocked ? "th warn" : "th" }, blocked ? (en ? `${pinnedName.replace(/@.*$/, "")} unavailable` : `${pinnedName.replace(/@.*$/, "")} 사용 불가`) : pinned ? t("고정", "Pinned") : t("자동", "Auto")),
+			el("span", { class: blocked || expiredName ? "th warn" : "th" }, expiredName ? `${expiredName.split("@")[0]} · ${t("재로그인 필요", "Sign-in required")}`
+				: blocked ? (en ? `${pinnedName.replace(/@.*$/, "")} unavailable` : `${pinnedName.replace(/@.*$/, "")} 사용 불가`) : pinned ? t("고정", "Pinned") : t("자동", "Auto")),
 			(h.accountControl || h.restartable) && icon("pencil")));
+}
+
+// Keep unsaved choices intact when a login completes while a picker is open.
+function updateOpenAccounts() {
+	for (const [dialog, prefix] of [[modelDialog, "chg"], [$("new-dialog"), "new"]]) {
+		if (!dialog.open) continue;
+		const box = $(`${prefix}-accounts`);
+		const previous = new Map(Array.from(box.querySelectorAll("select"), sel => [sel.dataset.provider, sel]));
+		const choice = Object.fromEntries([...previous].map(([key, sel]) => [key, sel.value]));
+		if (prefix === "chg") renderChangeAccounts(modelChange.host, choice);
+		else {
+			renderAccountSelects(box, choice);
+			syncModelAccess($("new-model"), box);
+		}
+		for (const sel of box.querySelectorAll("select")) {
+			const old = previous.get(sel.dataset.provider);
+			if (old) sel.dataset.initial = old.dataset.initial;
+		}
+	}
+}
+
+const reauthDialog = $("reauth-dialog");
+const reauthApi = body => api("/api/accounts/reauth", { body });
+
+function openReauth({ provider, email }) {
+	const name = PROVIDER_NAMES[provider] ?? provider;
+	const body = $("reauth-body");
+	const title = `${name} · ${t("재로그인", "Sign in again")}`;
+	$("reauth-title").textContent = title;
+	const status = el("p", { role: "status" }, t("로그인 페이지를 준비하는 중…", "Preparing sign-in…"));
+	const steps = el("div", { class: "field" });
+	const error = el("p", { role: "alert", class: "msg" });
+	body.replaceChildren(el("p", {}, el("strong", {}, email)), status, steps, error);
+	showModalNoKeyboard(reauthDialog);
+	let id, timer, closed = false, waiting = false;
+	reauthDialog.onclose = () => {
+		closed = true;
+		clearTimeout(timer);
+		if (id) void reauthApi({ action: "cancel", id }).catch(() => {});
+		body.replaceChildren();
+	};
+	function fallback(message) {
+		status.textContent = message;
+		steps.replaceChildren(el("p", {}, t("서버 터미널에서 직접 로그인할 수도 있습니다.", "You can also sign in from the server terminal.")),
+			el("code", {}, `omp login ${provider}`));
+	}
+	if (!["anthropic", "openai-codex"].includes(provider) || !window.isSecureContext) {
+		fallback(t("웹 재로그인은 HTTPS 또는 localhost에서 Claude와 Codex를 지원합니다.", "Web sign-in is available for Claude and Codex over HTTPS or localhost."));
+		return;
+	}
+	function instructions(job) {
+		waiting = true;
+		status.textContent = t("로그인 갱신에 실패했습니다. 위 계정으로 5분 안에 승인하세요.", "The login could not be refreshed. Approve with the account above within 5 minutes.");
+		steps.append(el("a", { href: job.url, target: "_blank", rel: "noopener noreferrer" },
+			en ? `Sign in with ${name} ↗` : `${name} 로그인 페이지 열기 ↗`));
+		if (job.deviceCode) {
+			steps.append(el("p", {}, t("인증 페이지에 이 코드를 입력하세요: ", "Enter this code on the sign-in page: "), el("code", {}, job.deviceCode)));
+			return;
+		}
+		const input = el("input", { type: "password", required: true, autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "http://localhost:54545/callback?…" });
+		const submit = el("button", { type: "submit" }, t("로그인 완료", "Finish sign-in"));
+		const form = el("form", { autocomplete: "off" },
+			el("label", {}, t("승인 후 주소", "Return URL"), input), submit);
+		steps.append(el("p", {}, t("승인 후 localhost에 연결할 수 없다고 나오면, 그 탭의 주소 전체를 복사해 아래에 붙여넣으세요. 주소를 다른 사람에게 공유하지 마세요.",
+			"If localhost is unreachable after approval, copy the entire address from that tab and paste it below. Do not share the address.")), form);
+		form.onsubmit = async ev => {
+			ev.preventDefault();
+			submit.disabled = true;
+			error.textContent = "";
+			const callback = input.value.trim();
+			input.value = "";
+			try {
+				await reauthApi({ action: "complete", id, callback });
+				form.remove();
+			} catch (err) {
+				error.textContent = err.code === "callback" ? t("이번 승인 후 주소 전체를 붙여넣으세요.", "Paste the complete return URL for this sign-in.") : err.message;
+				submit.disabled = false;
+			}
+		};
+	}
+	async function follow() {
+		try {
+			const job = await reauthApi(id ? { action: "status", id } : { action: "start", provider, email });
+			id = job.id;
+			if (closed) {
+				void reauthApi({ action: "cancel", id }).catch(() => {});
+				return;
+			}
+			if (job.status === "success" || job.status === "mismatch") {
+				void loadUsage(true);
+				await loadAccounts();
+				if (closed) return;
+				if (job.status === "success") {
+					reauthDialog.close();
+					toast(en ? `${name}: signed in again as ${email}.` : `${name} · ${email} 재로그인 완료`);
+				} else fallback(t("선택한 계정의 로그인을 확인하지 못했습니다. 승인한 계정을 확인하세요.", "Could not confirm the selected account. Check which account you approved."));
+				return;
+			}
+			if (job.status === "failed" || job.status === "expired") {
+				fallback(t("로그인이 완료되지 않았습니다. 창을 닫고 다시 시도하세요.", "Sign-in did not finish. Close this window and try again."));
+				return;
+			}
+			if (job.status === "waiting" && !waiting) instructions(job);
+			if (job.status === "verifying") {
+				status.textContent = t("승인을 확인하는 중…", "Verifying sign-in…");
+				steps.replaceChildren();
+			}
+			timer = setTimeout(follow, 1800);
+		} catch (err) {
+			if (closed) return;
+			if (err.code === "missing") void loadAccounts();
+			fallback(err.code === "busy" ? t("다른 로그인이 진행 중입니다. 완료 후 다시 시도하세요.", "A sign-in is already in progress. Try again when it finishes.")
+				: t("로그인을 시작하거나 상태를 확인하지 못했습니다. 다시 시도하세요.", "Could not start or check sign-in. Try again."));
+		}
+	}
+	void follow();
 }
 
 async function loadAccounts() {
 	try {
 		const r = await api("/api/accounts");
-		state.accounts = r.accounts;
+		state.expired = r.expired ?? [];
+		state.accounts = r.accounts.filter(a => !needsLogin(a.provider, a.email));
 		state.accountsByCwd = r.byCwd ?? {};
 		state.modelUnavailable = r.modelUnavailable ?? {};
 		state.accountBlocked = r.blocked ?? {};
 		if (!$("new-dialog").open) renderNewAccounts(); // never reset picks being made
-		const revision = JSON.stringify([r.accounts, r.blocked]);
+		const revision = JSON.stringify([state.accounts, state.expired, r.blocked]);
 		if (state.accountRevision !== revision) {
 			state.accountRevision = revision;
+			renderUsage();
+			updateOpenAccounts();
 			state.cardRevision++;
 			state.renderedSignature = null;
 			render();

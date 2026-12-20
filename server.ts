@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "bun:sqlite";
+import { accountLogins, Reauth } from "./reauth";
 import { GoalError, GoalQueues, parseGoalReport, type GoalControl, type GoalReport } from "./autonomy";
 import {
 	LETSENCRYPT_DIRECTORY,
@@ -1103,9 +1104,15 @@ async function validAccountChoice(raw: unknown): Promise<Record<string, string> 
 	if (typeof raw !== "object" || Array.isArray(raw)) return "accounts 형식이 올바르지 않습니다";
 	const out: Record<string, string> = {};
 	const known = await listAccounts();
+	const expired = expiredAccounts();
 	for (const [provider, key] of Object.entries(raw)) {
 		if (typeof key !== "string") return "accounts 형식이 올바르지 않습니다";
-		if (key && !known.some(a => a.provider === provider && a.key === key)) return `로그인된 계정이 아닙니다: ${key}`;
+		if (key) {
+			const account = known.find(a => a.provider === provider && a.key === key);
+			if (!account || expired.some(a => a.provider === provider && a.email.toLowerCase() === account.email.toLowerCase())) {
+				return `로그인된 계정이 아닙니다: ${key}`;
+			}
+		}
 		out[provider] = key;
 	}
 	return out;
@@ -1139,6 +1146,50 @@ function accountsFor(sessionId: string, cwd: string): Record<string, string> {
 // ---------- accounts omp is routing around (its own `auth_credential_blocks`) ----------
 
 const AGENT_DB = path.join(os.homedir(), ".omp", "agent", "agent.db");
+let reauth: Reauth | null = null;
+
+function expiredAccounts() {
+	try {
+		return accountLogins(AGENT_DB).filter(a => a.expired);
+	} catch {
+		// Fresh installs and older omp versions may not have this table yet.
+		return [];
+	}
+}
+
+async function handleReauth(req: Request): Promise<Response> {
+	const origin = URL.parse(req.headers.get("origin") ?? "");
+	if (!req.headers.get("content-type")?.startsWith("application/json") ||
+		req.headers.get("sec-fetch-site") !== "same-origin" || !origin ||
+		(origin.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) {
+		return json({ error: "HTTPS 또는 localhost에서 다시 로그인하세요.", code: "insecure" }, 403);
+	}
+	const body = await readJsonBody(req);
+	if (body.action === "start") {
+		if (reauth?.pending) return json({ error: "다른 로그인이 진행 중입니다.", code: "busy" }, 409);
+		const account = expiredAccounts().find(a => a.provider === body.provider && a.email === body.email);
+		if (!account || !["anthropic", "openai-codex"].includes(account.provider)) {
+			return json({ error: "다시 로그인할 계정을 찾을 수 없습니다.", code: "missing" }, 409);
+		}
+		reauth = new Reauth(OMP_BIN!, account, () => {
+			accountsCache = blocksCache = modelsCache = usageCache = null;
+			return accountLogins(AGENT_DB).some(a => !a.expired && a.provider === account.provider && a.email.toLowerCase() === account.email.toLowerCase());
+		});
+		return json(reauth.view());
+	}
+	const job = reauth;
+	if (!job || job.id !== body.id) return json({ error: "로그인 요청이 만료됐습니다.", code: "expired" }, 410);
+	if (body.action === "cancel") {
+		job.stop();
+		reauth = null;
+		return json({ ok: true });
+	}
+	if (body.action === "complete") {
+		if (!(await job.complete(body.callback))) return json({ error: "이번 로그인에 해당하는 승인 후 주소를 입력하세요.", code: "callback" }, 400);
+	} else if (body.action !== "status") return json({ error: "잘못된 요청입니다" }, 400);
+	return json(job.view());
+}
+
 const BLOCKS_TTL_MS = 10_000;
 /** Blocks that take the whole account out; others (model-limit:<id>, service-tier:…) cover one model or tier. */
 const ACCOUNT_BLOCK_REASONS: Record<string, string> = {
@@ -3328,12 +3379,10 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			await botUnlink();
 			return json({ ok: true });
 		}
+		if (pathname === "/api/accounts/reauth" && method === "POST") return await handleReauth(req);
 		if (pathname === "/api/accounts" && method === "GET") {
-			try {
-				return json({ accounts: await listAccounts(), byCwd: accountPrefs.byCwd, modelUnavailable: unavailableModels(), blocked: accountBlocks() });
-			} catch {
-				return json({ accounts: [], byCwd: {} });
-			}
+			const accounts = await listAccounts().catch(() => accountsCache?.list ?? []);
+			return json({ accounts, expired: expiredAccounts(), byCwd: accountPrefs.byCwd, modelUnavailable: unavailableModels(), blocked: accountBlocks() });
 		}
 		if (pathname === "/api/model-rules" && method === "GET") return await readModelRules();
 		if (pathname === "/api/model-profiles" && method === "POST") return await saveProfile(req);
