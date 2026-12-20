@@ -283,6 +283,13 @@ html:has(body.in-session) { overflow: hidden; }
 }
 .session-pane[inert] { visibility: hidden; pointer-events: none; }
 .session-pane iframe { flex: 1; width: 100%; min-height: 0; border: none; }
+@media (max-width: 640px), (pointer: coarse) {
+	/* The guest's input bar extends behind the home indicator. */
+	.session-pane {
+		bottom: var(--keyboard, 0px);
+		--home-inset: env(safe-area-inset-bottom, 0px);
+	}
+}
 .session-notice { display: flex; gap: 10px; align-items: center; justify-content: center; padding: 12px; background: var(--card); overflow-wrap: anywhere; }
 .session-notice:only-child { flex: 1; }
 .session-notice button { flex: none; }
@@ -661,6 +668,9 @@ dialog#bot-dialog { width: min(640px, 96vw); height: min(86dvh, 820px); }
 .bot-input { display: flex; gap: .4rem; align-items: flex-end; padding: .65rem .8rem calc(.65rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); margin: 0; }
 .bot-input textarea { flex: 1; resize: none; max-height: 8rem; min-height: 40px; line-height: 1.45; }
 .bot-input .sq { width: 40px; min-height: 40px; flex: none; }
+@media (max-width: 640px), (pointer: coarse) {
+	.bot-input { padding: 6px 8px max(6px, calc(env(safe-area-inset-bottom, 0px) - 20px)); }
+}
 
 /* ---------- remote computers ---------- */
 dialog#nodes-dialog { width: min(620px, 96vw); }
@@ -1587,9 +1597,15 @@ let returnFocus;
 // The keyboard and home indicator cover the same edge. Panning to a focused
 // input can change the visible bottom without resizing the visual viewport.
 function syncSessionViewport() {
+	if (!currentSession) return;
 	const viewport = window.visualViewport;
-	if (!currentSession || !viewport) return;
-	const bottom = viewport.scale === 1 ? Math.max(0, Math.round(innerHeight - viewport.height - viewport.offsetTop)) : 0;
+	const bottom = viewport?.scale === 1 ? Math.max(0, Math.round(innerHeight - viewport.height - viewport.offsetTop)) : 0;
+	// An iframe may report zero safe insets even on a phone with a home indicator.
+	const root = currentSession.frame?.contentDocument?.documentElement;
+	if (root) {
+		const inset = bottom ? "0px" : getComputedStyle(currentSession.pane).getPropertyValue("--home-inset");
+		root.style.setProperty("--home-inset", inset);
+	}
 	$("session-panes").style.setProperty("--keyboard", `${bottom}px`);
 }
 window.visualViewport?.addEventListener("resize", syncSessionViewport);
@@ -1689,6 +1705,7 @@ async function connectSession(tab, host) {
 			onload: () => {
 				if (tab.frame !== frame) return;
 				frame.contentDocument?.documentElement.setAttribute("data-deck-pane", "");
+				if (tab === currentSession) syncSessionViewport();
 				tab.notice.hidden = true;
 			} });
 		tab.frame?.remove();

@@ -264,14 +264,21 @@ export const relayWebsocket: WebSocketHandler<SocketData> = {
 
 export const CLIENT_DIR = path.resolve(import.meta.dir, "collab-web");
 
-// Keep the hashed guest assets intact across rebuilds. In a deck tab the
-// outer pane already clears the home indicator; standalone clients own it.
+// Keep the hashed guest assets intact across rebuilds. On phones the input
+// bar reaches the screen edge; keep the 34px send target's center clear.
 const guestLayout = `<style>
 	html[data-deck-pane] { --guest-bottom: 0px; }
 	.sh-composer { padding-bottom: max(16px, var(--guest-bottom, env(safe-area-inset-bottom, 0px))); }
-	@media (max-width: 640px) {
-		.sh-main { padding-bottom: 0; }
-		.sh-composer { padding-bottom: max(4px, var(--guest-bottom, env(safe-area-inset-bottom, 0px))); }
+	html[data-deck-pane] .sh-app { height: 100%; }
+	@media (max-width: 640px), (pointer: coarse) {
+		.sh-main { padding: 0; }
+		.sh-panel { border-width: 1px 0 0; border-radius: 0; }
+		.sh-composer { padding: 0; }
+		.sh-composer-inner {
+			border-width: 1px 0 0;
+			border-radius: 0;
+			padding-bottom: max(8px, calc(var(--home-inset, env(safe-area-inset-bottom, 0px)) - 17px));
+		}
 	}
 </style>`;
 
