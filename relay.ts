@@ -264,14 +264,30 @@ export const relayWebsocket: WebSocketHandler<SocketData> = {
 
 export const CLIENT_DIR = path.resolve(import.meta.dir, "collab-web");
 
-function scanClientFiles(): Map<string, string> {
+// Keep the hashed guest assets intact across rebuilds. In a deck tab the
+// outer pane already clears the home indicator; standalone clients own it.
+const guestLayout = `<style>
+	html[data-deck-pane] { --guest-bottom: 0px; }
+	.sh-composer { padding-bottom: max(16px, var(--guest-bottom, env(safe-area-inset-bottom, 0px))); }
+	@media (max-width: 640px) {
+		.sh-main { padding-bottom: 0; }
+		.sh-composer { padding-bottom: max(4px, var(--guest-bottom, env(safe-area-inset-bottom, 0px))); }
+	}
+</style>`;
+
+function scanClientFiles(): Map<string, Blob> {
+	const files = new Map<string, Blob>();
 	// Not in the repository: a fresh install builds it from the update dialog.
-	if (!fs.existsSync(CLIENT_DIR)) return new Map();
-	return new Map(
-		fs.readdirSync(CLIENT_DIR, { withFileTypes: true })
-			.filter(e => e.isFile())
-			.map(e => [`/${e.name}`, path.join(CLIENT_DIR, e.name)]),
-	);
+	if (!fs.existsSync(CLIENT_DIR)) return files;
+	for (const entry of fs.readdirSync(CLIENT_DIR, { withFileTypes: true })) {
+		if (!entry.isFile()) continue;
+		const file = path.join(CLIENT_DIR, entry.name);
+		if (entry.name === "index.html") {
+			const html = fs.readFileSync(file, "utf8").replace("</head>", `${guestLayout}</head>`);
+			files.set("/index.html", new Blob([html], { type: "text/html;charset=utf-8" }));
+		} else files.set(`/${entry.name}`, Bun.file(file));
+	}
+	return files;
 }
 
 // Fixed file list: request paths never touch the filesystem directly.
@@ -313,5 +329,5 @@ export function handleRelay(req: Request, server: Server): Response | undefined 
 		: name === "/" || name === "/index.html"
 			? "no-cache"
 			: "public, max-age=86400";
-	return new Response(Bun.file(file), { headers: { "Cache-Control": cache, "Referrer-Policy": "no-referrer" } });
+	return new Response(file, { headers: { "Cache-Control": cache, "Referrer-Policy": "no-referrer" } });
 }
