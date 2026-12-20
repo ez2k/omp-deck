@@ -82,9 +82,23 @@ export async function ompVersion(ompBin: string): Promise<string | null> {
  * changes so existing builds are flagged for a rebuild. A patch whose anchor is gone (upstream changed
  * or fixed it) is skipped with a log line instead of failing the build.
  */
-const CLIENT_PATCH_LEVEL = "1";
+const CLIENT_PATCH_LEVEL = "2";
 const CLIENT_PATCH_FILE = path.join(CLIENT_DIR, "PATCH_LEVEL");
 const CLIENT_PATCHES: { file: string; find: string; replace: string; label: string }[] = [
+	{
+		label: "대시보드 채팅의 파일 링크를 세션 파일 보기로 연결",
+		file: "packages/collab-web/src/components/transcript/Markdown.tsx",
+		find: `const url = safeHref(href);`,
+		// Give new tabs a working URL too. Never copy the collab fragment (room key).
+		replace: String.raw`const url = safeHref(href);
+			const scope = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("deck");
+			const path = href.trim();
+			const relative = url !== null && path && !/^(?:[#?]|\/\/|[a-z][a-z0-9+.-]*:)/i.test(path);
+			if (scope && (relative || /^(?:local:\/\/|file:\/\/\/)/i.test(path))) {
+				const params = new URLSearchParams({ file: path, scope });
+				return '<a href="/#' + escapeHtml(params.toString()) + '" data-deck-file="' + escapeHtml(path) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>';
+			}`,
+	},
 	{
 		label: "플랜 승인 대기 시 'aborted __omp.silent_abort__' 표시 숨김",
 		file: "packages/collab-web/src/components/transcript/Transcript.tsx",

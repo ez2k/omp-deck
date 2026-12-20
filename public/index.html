@@ -1731,10 +1731,16 @@ async function connectSession(tab, host) {
 		if (!url.hash || !["https:", "http:"].includes(url.protocol)) throw new Error(t("접속 링크가 올바르지 않습니다", "Invalid session link"));
 		if (link.localOnly) toast(LOCAL_ONLY_WARNING, true);
 		// Use our guest, even through a reverse proxy. Only the fragment carries the relay and key.
-		const frame = el("iframe", { title: tab.button.title, src: `/join/${url.hash}`, referrerpolicy: "no-referrer",
+		const frame = el("iframe", { title: tab.button.title, src: `/join/?deck=${encodeURIComponent(fileScope(host))}${url.hash}`, referrerpolicy: "no-referrer",
 			onload: () => {
 				if (tab.frame !== frame) return;
 				frame.contentDocument?.documentElement.setAttribute("data-deck-pane", "");
+				frame.contentDocument?.addEventListener("click", ev => {
+					const link = ev.target.closest?.("a[data-deck-file]");
+					if (!link || ev.defaultPrevented || ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+					ev.preventDefault();
+					if (currentSession === tab) openFileLink(sessionHost(tab), link.dataset.deckFile);
+				});
 				if (tab === currentSession) syncSessionViewport();
 				tab.notice.hidden = true;
 			} });
@@ -2230,6 +2236,11 @@ async function refresh() {
 		syncSessions();
 		state.loaded = true;
 		state.lastOk = Date.now();
+		if (location.hash.startsWith("#file=")) {
+			const params = new URLSearchParams(location.hash.slice(1));
+			history.replaceState(history.state, "", location.pathname + location.search);
+			openFileLink(hosts.find(h => fileScope(h) === params.get("scope")), params.get("file"));
+		}
 		setBanner("");
 		$("refreshed").classList.remove("stale");
 	} catch (err) {
@@ -4617,24 +4628,50 @@ function formatBytes(n) {
 	return n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : n >= 1024 ? `${Math.round(n / 1024)}KB` : `${n}B`;
 }
 
-/** Resolve a relative link against the current document's directory (posix); null if it leaves the root. */
-function resolveDocLink(fromPath, href) {
-	const parts = fromPath.split("/").slice(0, -1);
-	for (const seg of decodeURIComponent(href.split(/[#?]/)[0]).split("/")) {
-		if (seg === "" || seg === ".") continue;
+const fileScope = h => `${h.node?.id ?? "local"}-${h.sessionId}`;
+
+/** Resolve against a Markdown file, or the session's project root for a chat link. */
+function resolveDocLink(host, href, doc = null) {
+	let path = href.split(/[#?]/, 1)[0];
+	let source = doc?.source ?? "project";
+	let parts = doc ? doc.path.split("/").slice(0, -1) : [];
+	const local = /^local:\/\//i.test(path);
+	if (local) {
+		source = "plan";
+		path = path.slice("local://".length);
+		parts = [];
+	} else if (/^file:\/\/\//i.test(path)) path = path.slice("file://".length);
+	else if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(path)) return null;
+	try { path = decodeURIComponent(path); }
+	catch { return null; }
+	if (!path || /[\\\x00-\x1f]/.test(path)) return null;
+	if (path.startsWith("/")) {
+		const root = host.cwd.replace(/\/+$/, "") + "/";
+		if (local || !path.startsWith(root)) return null;
+		path = path.slice(root.length);
+		source = "project";
+		parts = [];
+	}
+	for (const seg of path.split("/")) {
+		if (!seg || seg === ".") continue;
 		if (seg === "..") { if (!parts.length) return null; parts.pop(); }
 		else parts.push(seg);
 	}
-	return parts.join("/") || null;
+	return parts.length ? { source, path: parts.join("/") } : null;
+}
+
+function openFileLink(host, href) {
+	if (!host) return toast(t("세션을 찾을 수 없습니다", "Session not found."), true);
+	const target = resolveDocLink(host, href);
+	if (!target) return toast(t("세션 폴더 안의 파일만 열 수 있습니다.", "Only files inside the session folders can be opened."), true);
+	openDocs(host, target);
 }
 
 function findEntry(d) {
 	return (d.source === "plan" ? docs.session : docs.project).find(e => e.path === d.path);
 }
 
-// Server escapes raw HTML. Keep http(s)/mailto/#anchor URLs. With `doc` (a file in the viewer),
-// relative links open other files in the viewer and relative images load from the session's files;
-// everything else (javascript:, local://, absolute paths) is dropped.
+// Server escapes raw HTML. Only allow web links, anchors and session-scoped file references.
 function sanitizeDocHtml(html, doc) {
 	const tpl = document.createElement("template");
 	tpl.innerHTML = html;
@@ -4645,10 +4682,8 @@ function sanitizeDocHtml(html, doc) {
 			if (name.startsWith("on")) node.removeAttribute(attr.name);
 			else if ((name === "href" || name === "src") && !/^(https?:|mailto:|#)/i.test(value)) {
 				node.removeAttribute(attr.name);
-				if (!doc || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(value) || value.startsWith("/")) continue;
-				const target = resolveDocLink(doc.path, value);
-				if (!target) continue;
-				const linked = { source: doc.source, path: target };
+				const linked = doc && resolveDocLink(docs.host, value, doc);
+				if (!linked) continue;
 				if (name === "src") {
 					const entry = findEntry(linked);
 					if (entry?.kind === "image") node.setAttribute("src", rawUrl(linked, entry.mtime));
@@ -4767,7 +4802,7 @@ async function showDoc(force = false) {
 		return;
 	}
 	const entry = findEntry(d);
-	if (!force && `${docKey(d)}:${entry?.mtime}` === docs.shown) return;
+	if (!force && (entry ? `${docKey(d)}:${entry.mtime}` === docs.shown : docs.shown?.startsWith(`${docKey(d)}:`))) return;
 	if (!docs.shown?.startsWith(`${docKey(d)}:`)) {
 		docs.shown = null;
 		$("doc-meta").textContent = d.path;
@@ -4822,8 +4857,9 @@ async function loadDocs() {
 		const res = await api(hostUrl(host, "files"));
 		if (docs.host !== host) return;
 		Object.assign(docs, { session: res.session, project: res.project, root: res.root, truncated: res.projectTruncated });
-		// Follow the newest plan until the user picks a file; fall back if the current one vanished.
-		if (!docs.pinned || !docs.current || !findEntry(docs.current)) {
+		// A direct link can point at a new, ignored or unlisted file. Only the file API
+		// knows whether it exists; never replace it with a README on a list refresh.
+		if (!docs.pinned) {
 			const next = defaultDoc();
 			if (!next || !docs.current || docKey(next) !== docKey(docs.current)) docs.current = next;
 		}
@@ -4836,8 +4872,8 @@ async function loadDocs() {
 	}
 }
 
-function openDocs(h) {
-	Object.assign(docs, { host: h, session: [], project: [], root: h.cwd, truncated: false, filter: "all", current: null, pinned: false, shown: null });
+function openDocs(h, target = null) {
+	Object.assign(docs, { host: h, session: [], project: [], root: h.cwd, truncated: false, filter: "all", current: target, pinned: !!target, shown: null });
 	$("doc-title").textContent = `${t("파일", "Files")} — ${hostName(h)}`;
 	$("doc-meta").textContent = "";
 	$("doc-download").hidden = true;
@@ -4845,7 +4881,7 @@ function openDocs(h) {
 	$("doc-filter").value = "";
 	$("doc-list").replaceChildren(el("div", { class: "doc-empty" }, t("불러오는 중…", "Loading…")));
 	$("doc-body").replaceChildren(el("p", { class: "plan-note" }, t("불러오는 중…", "Loading…")));
-	$("doc-layout").classList.toggle("show-list", matchMedia("(max-width: 640px)").matches);
+	$("doc-layout").classList.toggle("show-list", !target && matchMedia("(max-width: 640px)").matches);
 	showModalNoKeyboard($("doc-dialog"));
 	loadDocs();
 	clearInterval(docs.timer);
@@ -4952,8 +4988,7 @@ $("doc-body").addEventListener("click", ev => {
 	if (!a) return;
 	ev.preventDefault();
 	const d = { source: a.dataset.docSource, path: a.dataset.docPath };
-	if (findEntry(d)) selectDoc(d, true);
-	else toast(`${t("파일을 찾을 수 없습니다", "File not found")}: ${d.path}`, true);
+	selectDoc(d, true);
 });
 $("doc-dialog").addEventListener("keydown", ev => {
 	if (!docs.current || findEntry(docs.current)?.kind !== "image" || ev.target.matches("input,textarea") || !$("doc-body").getClientRects().length) return;
@@ -4965,6 +5000,7 @@ $("doc-dialog").addEventListener("keydown", ev => {
 	}
 });
 $("doc-dialog").addEventListener("close", () => {
+	if (docDialog.open) return; // A new link opened before the previous close event ran.
 	clearInterval(docs.timer);
 	docs.timer = null;
 	docs.host = null;
