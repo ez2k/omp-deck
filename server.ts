@@ -1946,6 +1946,7 @@ const PUBLIC_ASSETS: Record<string, { file: string; type: string }> = {
 	"/language.js": { file: "language.js", type: "text/javascript; charset=utf-8" },
 	"/english.js": { file: "english.js", type: "text/javascript; charset=utf-8" },
 	"/notifications.js": { file: "notifications.js", type: "text/javascript; charset=utf-8" },
+	"/html-preview.js": { file: "html-preview.js", type: "text/javascript; charset=utf-8" },
 	"/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
 	"/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
 };
@@ -2626,7 +2627,7 @@ async function sessionArtifactDir(sessionId: string): Promise<string | null> {
 // ---------- files (session `local://` artifacts + project files) ----------
 
 type FileSource = "plan" | "project";
-type FileKind = "markdown" | "image" | "video" | "audio" | "pdf" | "file";
+type FileKind = "markdown" | "html" | "image" | "video" | "audio" | "pdf" | "file";
 interface FileEntry {
 	path: string;
 	mtime: number;
@@ -2667,7 +2668,7 @@ const MEDIA_TYPES: Record<string, { kind: "video" | "audio" | "pdf"; type: strin
 
 const extOf = (name: string) => name.slice(name.lastIndexOf(".") + 1).toLowerCase();
 const fileKind = (name: string): FileKind =>
-	DOC_EXT_RE.test(name) ? "markdown" : IMAGE_TYPES[extOf(name)] ? "image" : (MEDIA_TYPES[extOf(name)]?.kind ?? "file");
+	/\.html?$/i.test(name) ? "html" : DOC_EXT_RE.test(name) ? "markdown" : IMAGE_TYPES[extOf(name)] ? "image" : (MEDIA_TYPES[extOf(name)]?.kind ?? "file");
 
 /** `local://` files of the session (plan mode writes PLAN.md and friends here). */
 async function planDocsDir(host: Host): Promise<string | null> {

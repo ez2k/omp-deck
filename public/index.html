@@ -463,6 +463,14 @@ dialog#doc-dialog { height: 92dvh; width: min(1320px, 97vw); }
 .img-view img { max-width: 100%; max-height: 68dvh; object-fit: contain; border-radius: 8px; background: repeating-conic-gradient(#8882 0 25%, transparent 0 50%) 50% / 16px 16px; }
 .img-tools { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: center; }
 #doc-body pre.code-view { margin: 0; font-size: .8rem; line-height: 1.5; white-space: pre; overflow: auto; }
+#doc-body:has(> .html-view) { padding: 0; overflow: hidden; }
+.html-view { height: 100%; display: flex; flex-direction: column; }
+.html-tools { display: flex; align-items: center; gap: 4px; padding: 5px 10px; border-bottom: 1px solid var(--border); }
+.html-tools button { font-size: .82rem; padding: 5px 10px; min-height: 34px; }
+.html-tools button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.html-view iframe { flex: 1; width: 100%; min-height: 0; border: none; background: #fff; color-scheme: light; }
+#doc-body .html-view pre.code-view { flex: 1; min-height: 0; border-radius: 0; }
+.html-view .plan-note { margin: 1rem; }
 .file-note { text-align: center; padding: 2rem 1rem; color: var(--muted); }
 .file-note .actions { justify-content: center; margin-top: 1rem; }
 .plan-alert { display: flex; align-items: center; gap: .6rem; padding: .55rem .75rem; border-radius: 10px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); font-weight: 600; font-size: .9rem; }
@@ -4601,9 +4609,9 @@ const DOC_POLL_MS = 10000;
 const DOC_EXT_RE = /\.(md|markdown|mdx)$/i;
 const RECENT_MS = 24 * 3600_000;
 const RECENT_LIMIT = 50;
-const KIND_LABEL = { markdown: "MD", image: "IMG", video: "VID", audio: "AUD", pdf: "PDF", file: "" };
+const KIND_LABEL = { markdown: "MD", html: "HTML", image: "IMG", video: "VID", audio: "AUD", pdf: "PDF", file: "" };
 /** Which entry kinds each list filter shows (`all` and `recent` show every kind). */
-const FILTER_KINDS = { markdown: ["markdown", "pdf"], image: ["image", "video", "audio"] };
+const FILTER_KINDS = { markdown: ["markdown", "html", "pdf"], image: ["image", "video", "audio"] };
 const docs = {
 	host: null,
 	session: [],
@@ -4706,7 +4714,9 @@ function defaultDoc() {
 	const plan = docs.session.find(e => e.kind === "markdown");
 	if (plan) return { source: "plan", path: plan.path };
 	const readme = docs.project.find(e => /^readme\.(md|markdown|mdx)$/i.test(e.path)) ?? docs.project.find(e => e.kind === "markdown");
-	return readme ? { source: "project", path: readme.path } : null;
+	if (readme) return { source: "project", path: readme.path };
+	const page = docs.project.find(e => /^index\.html?$/i.test(e.path));
+	return page ? { source: "project", path: page.path } : null;
 }
 
 /** Entries in list order for the active filter: drives both the list and image prev/next. */
@@ -4789,11 +4799,69 @@ function renderMedia(d, res) {
 	);
 }
 
+let htmlPreview;
+function stopHtmlPreview() {
+	if (!htmlPreview) return;
+	htmlPreview.abort();
+	htmlPreview = null;
+	$("doc-body").replaceChildren();
+}
+
+async function renderPage(host, d, res) {
+	const controller = htmlPreview = new AbortController();
+	const { signal } = controller;
+	const preview = el("button", { type: "button", class: "ghost", "aria-pressed": "true" }, icon("globe"), t("웹페이지", "Preview"));
+	const source = el("button", { type: "button", class: "ghost", "aria-pressed": "false" }, icon("code"), t("원문", "Source"));
+	const status = el("p", { class: "plan-note" }, t("웹페이지를 불러오는 중…", "Loading page…"));
+	const view = el("div", { class: "html-view" }, el("div", { class: "html-tools" }, preview, source), status);
+	$("doc-body").replaceChildren(view);
+	try {
+		// Read the complete document, not the truncated text preview returned for source files.
+		const [{ preparePage }, response] = await Promise.all([
+			import("/html-preview.js"),
+			fetch(rawUrl(d, res.mtime), { signal }),
+		]);
+		if (!response.ok) throw new Error(t("HTML 파일을 열 수 없습니다.", "Unable to open the HTML file."));
+		const text = await response.text();
+		if (signal.aborted) return;
+		const code = el("pre", { class: "code-view", hidden: true });
+		const frame = el("iframe", { sandbox: "allow-scripts", referrerpolicy: "no-referrer", title: d.path });
+		view.append(code);
+		function setSource(on) {
+			if (on && !code.hasChildNodes()) code.textContent = text;
+			code.hidden = !on;
+			frame.hidden = status.hidden = on;
+			preview.setAttribute("aria-pressed", String(!on));
+			source.setAttribute("aria-pressed", String(on));
+		}
+		source.onclick = () => setSource(true);
+		preview.onclick = () => setSource(false);
+		const { srcdoc, links } = await preparePage(text, d, (from, href) => {
+			// Site-root paths such as /assets/style.css start at the project root.
+			const rootRelative = /^\/(?!\/)/.test(href) && !href.startsWith(host.cwd + "/");
+			const target = rootRelative ? resolveDocLink(host, href.slice(1), { source: d.source, path: "" })
+				: resolveDocLink(host, href, from);
+			return target?.source === d.source ? target : null;
+		}, target => rawUrl(target, findEntry(target)?.mtime), signal);
+		if (signal.aborted) return;
+		window.addEventListener("message", ev => {
+			if (ev.source !== frame.contentWindow || frame.hidden || !Number.isInteger(ev.data?.previewPage)) return;
+			const target = links[ev.data.previewPage - 1];
+			if (target && navigator.userActivation.isActive) selectDoc(target, true);
+		}, { signal });
+		frame.srcdoc = srcdoc;
+		status.replaceWith(frame);
+	} catch (err) {
+		if (!signal.aborted) status.textContent = err.message;
+	}
+}
+
 async function showDoc(force = false) {
 	const host = docs.host;
 	const d = docs.current;
 	const body = $("doc-body");
 	if (!d) {
+		stopHtmlPreview();
 		docs.shown = null;
 		$("doc-meta").textContent = "";
 		$("doc-download").hidden = true;
@@ -4804,6 +4872,7 @@ async function showDoc(force = false) {
 	const entry = findEntry(d);
 	if (!force && (entry ? `${docKey(d)}:${entry.mtime}` === docs.shown : docs.shown?.startsWith(`${docKey(d)}:`))) return;
 	if (!docs.shown?.startsWith(`${docKey(d)}:`)) {
+		stopHtmlPreview();
 		docs.shown = null;
 		$("doc-meta").textContent = d.path;
 		$("doc-download").hidden = true;
@@ -4819,7 +4888,9 @@ async function showDoc(force = false) {
 		dl.dataset.href = rawUrl(d, res.mtime, true);
 		dl.hidden = false;
 		$("doc-copy-path").hidden = false;
-		if (res.kind === "image") body.replaceChildren(renderImage(d, res));
+		stopHtmlPreview();
+		if (res.kind === "html") void renderPage(host, d, res);
+		else if (res.kind === "image") body.replaceChildren(renderImage(d, res));
 		else if (res.kind === "video" || res.kind === "audio" || res.kind === "pdf") body.replaceChildren(renderMedia(d, res));
 		else if (res.binary) {
 			body.replaceChildren(el("div", { class: "file-note" },
@@ -4835,6 +4906,7 @@ async function showDoc(force = false) {
 			: `${d.source === "plan" ? "세션" : "프로젝트"} · ${d.path} · ${formatBytes(res.size)} · ${relTime(res.mtime)} 수정`;
 	} catch (err) {
 		if (docs.host !== host || docs.current !== d) return;
+		stopHtmlPreview();
 		docs.shown = null;
 		$("doc-download").hidden = true;
 		$("doc-copy-path").hidden = true;
@@ -4867,6 +4939,7 @@ async function loadDocs() {
 		await showDoc();
 	} catch (err) {
 		if (docs.host !== host) return;
+		if (htmlPreview) return; // A failed list poll should not discard a running page.
 		$("doc-body").replaceChildren(el("p", { class: "plan-note" }, err.message));
 		if (!docs.current) $("doc-list").replaceChildren(el("div", { class: "doc-empty" }, err.message));
 	}
@@ -5001,6 +5074,7 @@ $("doc-dialog").addEventListener("keydown", ev => {
 });
 $("doc-dialog").addEventListener("close", () => {
 	if (docDialog.open) return; // A new link opened before the previous close event ran.
+	stopHtmlPreview();
 	clearInterval(docs.timer);
 	docs.timer = null;
 	docs.host = null;

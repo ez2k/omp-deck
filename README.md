@@ -65,6 +65,8 @@ Open **Goals** on a session card, add an objective and acceptance criteria, then
 
 Open a file link in a dashboard chat to preview or download it from that session. Relative paths start in the project folder, and `local://` points to session files. Web links still open normally.
 
+HTML and HTM files open as web pages. Switch to **Source** to inspect the original markup. The sandbox supports inline scripts and relative stylesheets, scripts, images and fonts. It cannot use dashboard credentials or fetch external dependencies, so pages that rely on a CDN or a running backend may look different.
+
 Search project files and session plans, filter recent changes, preview Markdown with relative links and images, read source code, or browse media with the arrow keys. Drag files into the viewer to upload them to the session’s `uploads/` directory, including on a remote Mac. Copy the resulting path into your prompt.
 
 Uploads support files up to 2 GB. Name collisions get a numeric suffix rather than overwriting an existing file. Add `uploads/` to the project’s `.gitignore` if these files should stay out of version control.

@@ -991,7 +991,7 @@ const DEP_DIRS = new Set(["node_modules", "vendor", "__pycache__", "_Index", "in
 /** Build output: walked last, for viewable files only (screenshots, reports, videos), not the bulk. */
 const OUTPUT_DIRS = new Set(["dist", "build", "out", "target", "coverage"]);
 /** What the dashboard's viewer shows rather than offers as a download (same list as the dashboard's). */
-const VIEWABLE_RE = /\.(md|markdown|mdx|png|jpe?g|gif|webp|avif|bmp|ico|svg|mp4|m4v|webm|mov|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac|pdf)$/i;
+const VIEWABLE_RE = /\.(md|markdown|mdx|html?|png|jpe?g|gif|webp|avif|bmp|ico|svg|mp4|m4v|webm|mov|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac|pdf)$/i;
 /** Text shown in the viewer; kept well below a reverse proxy's request size limit (the sync carries it). */
 const TEXT_MAX_BYTES = 256 * 1024;
 const BINARY_SNIFF_BYTES = 8192;
