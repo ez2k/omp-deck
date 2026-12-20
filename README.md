@@ -31,9 +31,13 @@ Click the model name to change the model, reasoning level, or provider account f
 | --- | --- |
 | ![Create an omp session with a project directory, model, and prompt](docs/screenshots/en/03-new-session.png) | ![Select a Claude model, reasoning level, and account for a running agent](docs/screenshots/en/04-model-account.png) |
 
-### Inspect model rules
+### Model rules and per-model defaults
 
-Open **Model rules** to see the server’s saved role assignments, default reasoning level, subagent overrides, and ordered retry fallbacks. Choose a session to include its project settings on Linux or Mac. Opening **Model rules** from the model picker selects that session directly. This view is read-only: the current chat model and session-specific presets can differ from the saved settings.
+Open **Model rules → Per-model defaults**, choose a provider and model, then save reasoning and automatic parallelism. Creating a session or switching models loads that model’s defaults. To apply them to an existing session, click its model name → **Load defaults → Apply**. Older sessions need one restart for parallel settings. **Clear defaults → Save** removes only the selected model’s defaults.
+
+- **Persistent** appears only for models that support it. Availability may differ by provider.
+- **Auto-parallel subagents** uses omp, not Codex Ultra. **Suggest only** proposes parallel work. **Automatic** also encourages delegation. Automatic assessment requires a native judge and the task tool, and may increase usage. **Off** does not prohibit manual delegation. Chat and autonomous goals use the same settings.
+- The role assignments, subagent overrides, and retry fallbacks below the editor are read-only. The scope selector includes project rules from the selected session’s computer; per-model defaults are shared across the dashboard.
 
 ### Review plans and control agent permissions
 

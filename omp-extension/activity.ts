@@ -22,7 +22,7 @@ const HEARTBEAT_MS = 15_000;
 const CONTROL_POLL_MS = 25_000;
 const RETRY_MS = 3_000;
 /** Bumped when the dashboard gains a control this extension can carry out. */
-const CONTROL_VERSION = 6; // 1: model/thinking, 2: accounts, 3: prompts, 4: settings, 5: autonomy, 6: goals inherit approvals
+const CONTROL_VERSION = 7; // 1: model/thinking, 2: accounts, 3: prompts, 4: settings, 5: autonomy, 6: goal approvals, 7: model parallelism
 /** This omp process (subagents included) as one screen user. */
 const SCREEN_KEY = crypto.randomUUID();
 /** How long a computer-tool call waits for another session to finish with the screen, and how often it asks. */
@@ -184,6 +184,8 @@ interface SettingHandle {
 const SETTING_DEFS = {
 	approval: { id: "tools.approvalMode", type: "enum", values: ["always-ask", "always-ask-cached", "write", "yolo"], default: "yolo" },
 	compaction: { id: "compaction.enabled", type: "boolean", default: true },
+	parallel: { id: "task.autoParallel", type: "enum", values: ["off", "suggest", "on"], default: "off" },
+	eager: { id: "task.eager", type: "enum", values: ["default", "preferred", "always"], default: "default" },
 } as const;
 
 /** Per-session settings the dashboard sets (omp-web saves them and hands them back at every start). */
@@ -199,6 +201,7 @@ interface Control {
 	id: string;
 	model?: string;
 	thinking?: string;
+	parallel?: string;
 	/** provider -> account identity key to pin, or "" to let omp choose again. */
 	accounts?: Record<string, string>;
 	/** A message for the session, as if typed (queued after the current work when busy). */
@@ -325,6 +328,8 @@ export default function sessionBridge(pi: Pi): void {
 						settings,
 						approval: new Setting({ ...SETTING_DEFS.approval }),
 						compaction: new Setting({ ...SETTING_DEFS.compaction }),
+						parallel: new Setting({ ...SETTING_DEFS.parallel }),
+						eager: new Setting({ ...SETTING_DEFS.eager }),
 					}
 				: null;
 		} catch {
@@ -332,6 +337,25 @@ export default function sessionBridge(pi: Pi): void {
 		}
 		return handles;
 	};
+
+	// Native delegation is independent of reasoning effort. Never leak one
+	// model's overrides into the next model or into another process.
+	let parallelProfiles: Record<string, string> = {};
+	let parallel = "";
+	let baseline: { parallel: unknown; eager: unknown } | undefined;
+	const selectParallel = (selector: string) => {
+		const mode = parallelProfiles[selector] ?? "";
+		if (mode === parallel) return;
+		const h = settingHandles();
+		if (!h) return;
+		baseline ??= { parallel: h.parallel.get(h.settings), eager: h.eager.get(h.settings) };
+		h.parallel.override(h.settings, mode || baseline.parallel);
+		h.eager.override(h.settings, mode === "on" && baseline.eager === "default" ? "preferred" : baseline.eager);
+		parallel = mode;
+	};
+	pi.on<{ model: ModelLike }>("model_select", (event, ctx) => {
+		if (ctx.agent?.kind !== "sub") selectParallel(`${event.model.provider}/${event.model.id}`);
+	});
 
 	/** What the session runs with now, as the dashboard shows it. */
 	const currentSettings = (ctx: Ctx) => {
@@ -677,6 +701,7 @@ export default function sessionBridge(pi: Pi): void {
 			running,
 			queued: snap?.delivery?.queued ?? 0,
 			thinking: pi.getThinkingLevel() ?? null,
+			parallel: settingHandles() ? parallel : null,
 			accounts: activeAccounts(ctx),
 			chosen,
 			settings: currentSettings(ctx),
@@ -697,14 +722,22 @@ export default function sessionBridge(pi: Pi): void {
 			const error = await applyAutonomy(c.autonomy, ctx);
 			return error ? { ok: false, error } : { ok: true };
 		}
+		if (c.parallel && !settingHandles()) return { ok: false, error: "이 omp 버전에서는 병렬 설정을 바꿀 수 없습니다." };
 		if (c.model) {
 			const slash = c.model.indexOf("/");
 			const model = slash > 0 ? ctx.modelRegistry?.find(c.model.slice(0, slash), c.model.slice(slash + 1)) : undefined;
 			if (!model) return { ok: false, error: `이 세션에서 쓸 수 없는 모델입니다: ${c.model}` };
 			if (!(await pi.setModel(model))) return { ok: false, error: `${c.model}에 로그인된 계정이 없습니다` };
 		}
-		// After the model: a level the new model lacks is clamped by omp itself.
-		if (c.thinking) pi.setThinkingLevel(c.thinking);
+		if (c.parallel !== undefined) {
+			const selector = c.model ?? `${ctx.model?.provider}/${ctx.model?.id}`;
+			parallelProfiles[selector] = c.parallel;
+			selectParallel(selector);
+		}
+		if (c.thinking) {
+			pi.setThinkingLevel(c.thinking);
+			if (pi.getThinkingLevel() !== c.thinking) return { ok: false, error: "이 모델에서 지원하지 않는 설정입니다." };
+		}
 		if (c.accounts) {
 			const auth = ctx.modelRegistry?.authStorage;
 			const sessionId = ctx.sessionManager?.getSessionId?.();
@@ -775,7 +808,7 @@ export default function sessionBridge(pi: Pi): void {
 		}
 	};
 
-	pi.on("session_start", (_event, ctx) => {
+	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent?.kind === "sub") return;
 		clearInterval(timer ?? undefined);
 		const gen = ++generation;
@@ -792,24 +825,20 @@ export default function sessionBridge(pi: Pi): void {
 			autonomyTick(ctx);
 			void report(ctx);
 		}, CHECK_MS);
-		void (async () => {
-			// The account chosen for this session, or else for its project folder.
-			const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
-			const q = new URLSearchParams({ sessionId, cwd: ctx.cwd ?? process.cwd() });
-			const res = await call(`/internal/session-accounts?${q}`);
-			const body = res?.ok ? ((await res.json().catch(() => null)) as { accounts?: Record<string, string> } | null) : null;
-			if (gen !== generation) return;
-			chosen = body?.accounts ?? {};
-			pinChosen(ctx);
-			// Settings chosen on the dashboard, again after a restart (overrides end with the process).
-			const saved = await call(`/internal/session-settings?${q}`);
-			const settings = saved?.ok ? ((await saved.json().catch(() => null)) as { settings?: SessionSettings } | null)?.settings : null;
-			if (gen !== generation) return;
-			if (settings && Object.keys(settings).length) applySettings(settings);
-			void report(ctx);
-			// Apply the saved policy before accepting the first goal.
-			void controlLoop(ctx, gen);
-		})();
+		// Apply overrides before the initial CLI prompt or a queued autonomous goal.
+		const sessionId = ctx.sessionManager?.getSessionId?.() ?? "";
+		const q = new URLSearchParams({ sessionId, cwd: ctx.cwd ?? process.cwd() });
+		const [res, saved] = await Promise.all([call(`/internal/session-accounts?${q}`), call(`/internal/session-settings?${q}`)]);
+		const body = res?.ok ? ((await res.json().catch(() => null)) as { accounts?: Record<string, string> } | null) : null;
+		const prefs = saved?.ok ? (await saved.json() as { settings?: SessionSettings; parallel?: Record<string, string> }) : null;
+		if (gen !== generation) return;
+		chosen = body?.accounts ?? {};
+		pinChosen(ctx);
+		if (prefs?.settings) applySettings(prefs.settings);
+		parallelProfiles = prefs?.parallel ?? {};
+		selectParallel(`${ctx.model?.provider}/${ctx.model?.id}`);
+		void report(ctx);
+		void controlLoop(ctx, gen);
 	});
 	pi.on("agent_start", (_event, ctx) => {
 		if (ctx.agent?.kind === "sub") return;

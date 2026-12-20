@@ -1,6 +1,6 @@
 import type { Server } from "bun";
 import crypto from "node:crypto";
-import type { Dirent } from "node:fs";
+import { type Dirent, renameSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -349,7 +349,49 @@ interface ModelInfo {
 }
 
 /** Thinking levels omp accepts (`--thinking`); a model's own list narrows them. */
-const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"]);
+const PARALLEL_MODES = new Set(["off", "suggest", "on"]);
+interface ModelProfile { thinking: string; parallel: string }
+const PROFILE_FILE = path.join(DATA_DIR, "model-profiles.json");
+const profiles = new Map<string, ModelProfile>();
+try {
+	const saved = JSON.parse(await fs.readFile(PROFILE_FILE, "utf8")) as Record<string, ModelProfile>;
+	for (const [key, profile] of Object.entries(saved)) profiles.set(key, profile);
+} catch (err) {
+	if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+}
+
+function profileFor(m: ModelInfo): ModelProfile {
+	const profile = profiles.get(m.selector);
+	return {
+		thinking: profile?.thinking && m.thinking.includes(profile.thinking) ? profile.thinking : "",
+		parallel: profile && PARALLEL_MODES.has(profile.parallel) ? profile.parallel : "",
+	};
+}
+
+async function saveProfile(req: Request) {
+	const { model, thinking, parallel } = await readJsonBody(req);
+	const m = (await listModels()).find(m => m.selector === model);
+	if (!m || typeof thinking !== "string" || (thinking && !m.thinking.includes(thinking)) ||
+		typeof parallel !== "string" || (parallel && !PARALLEL_MODES.has(parallel))) {
+		return json({ error: "이 모델에서 지원하지 않는 설정입니다." }, 400);
+	}
+	const next = Object.fromEntries(profiles);
+	if (thinking || parallel) next[m.selector] = { thinking, parallel };
+	else delete next[m.selector];
+	// Serialize the small read/replace operation so concurrent saves cannot drop a different model.
+	writeFileSync(`${PROFILE_FILE}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 });
+	renameSync(`${PROFILE_FILE}.tmp`, PROFILE_FILE);
+	if (next[m.selector]) profiles.set(m.selector, next[m.selector]!);
+	else profiles.delete(m.selector);
+	return json({ model: m.selector, profile: profileFor(m) });
+}
+
+function supportsThinking(m: ModelInfo | undefined, level: string) {
+	if (!level) return true;
+	if (!m) return THINKING_LEVELS.has(level) && level !== "persistent";
+	return m.thinking.includes(level) || (level === "auto" && m.thinking.length > 0);
+}
 
 let modelsCache: { at: number; models: ModelInfo[] } | null = null;
 /** Models this server can use (`omp models` lists only those with a login or key), dated aliases dropped. */
@@ -732,6 +774,8 @@ interface SessionActivity {
 	queued: number;
 	/** Thinking level the session runs at (omp collab list reports only the model). */
 	thinking: string | null;
+	/** Model profile override; empty inherits omp, null means no live support. */
+	parallel: string | null;
 	/** Dashboard controls the session's extension carries out (0: none, 1: model, 2: + accounts). */
 	control: number;
 	/** provider -> identity key of the account serving the session now. */
@@ -783,6 +827,7 @@ interface SessionControl {
 	id: string;
 	model?: string;
 	thinking?: string;
+	parallel?: string;
 	/** provider -> account identity key, "" to let omp choose again. */
 	accounts?: Record<string, string>;
 	/** A message for the session, as if typed (control >= 3). */
@@ -862,21 +907,25 @@ async function changeModel(instanceId: string, req: Request): Promise<Response> 
 	const control = activityOf(host)?.control ?? 0;
 	const body = await readJsonBody(req);
 	const model = typeof body.model === "string" ? body.model.trim() : "";
-	const thinking = typeof body.thinking === "string" ? body.thinking.trim() : "";
+	const applyProfile = !!model || body.applyProfile === true;
+	const selected = model || `${host.model?.provider}/${host.model?.id}`;
+	const target = applyProfile || body.thinking ? (await listModels()).find(m => m.selector === selected) : undefined;
+	if (applyProfile && !target) return json({ error: `쓸 수 있는 모델이 아닙니다: ${selected}` }, 400);
+	const profile = applyProfile && target ? profileFor(target) : null;
+	const thinking = typeof body.thinking === "string" ? body.thinking.trim() : profile?.thinking ?? "";
+	if (!supportsThinking(target, thinking)) return json({ error: "이 모델에서 지원하지 않는 설정입니다." }, 400);
+	if (profile?.parallel && control < 7) return json({ error: "병렬 설정을 적용하려면 세션을 다시 시작하세요." }, 409);
 	const accounts = await validAccountChoice(body.accounts);
 	if (typeof accounts === "string") return json({ error: accounts }, 400);
 	const hasAccounts = Object.keys(accounts).length > 0;
-	if (!model && !thinking && !hasAccounts) return json({ error: "바꿀 항목을 고르세요" }, 400);
-	if (model && !(await listModels()).some(m => m.selector === model)) return json({ error: `쓸 수 있는 모델이 아닙니다: ${model}` }, 400);
+	if (!applyProfile && !thinking && !hasAccounts) return json({ error: "바꿀 항목을 고르세요" }, 400);
 	if (model || hasAccounts) {
 		const choice = { ...accountsFor(host.sessionId, host.cwd) };
 		for (const [provider, key] of Object.entries(accounts)) key ? (choice[provider] = key) : delete choice[provider];
 		const denied = accountBlockError(accounts) ?? modelAccessError(model || `${host.model.provider}/${host.model.id}`, choice);
 		if (denied) return json({ error: denied }, 400);
 	}
-	if (thinking && !THINKING_LEVELS.has(thinking)) return json({ error: "thinking 값이 올바르지 않습니다" }, 400);
-
-	if ((model || thinking) && control < 1) {
+	if ((applyProfile || thinking) && control < 1) {
 		return json({ error: "이 세션은 대시보드 연결 기능이 생기기 전에 시작되어 모델을 바꿀 수 없습니다. 세션을 다시 시작하면 됩니다" }, 409);
 	}
 	const needsRestart = hasAccounts && control < 2;
@@ -890,8 +939,11 @@ async function changeModel(instanceId: string, req: Request): Promise<Response> 
 		}
 	}
 	// Model and thinking go through the live session when it can take them (they are saved with it).
-	if ((model || thinking) && control >= 1) {
-		const r = await sendControl(host.sessionId, { ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) });
+	if (model || thinking || (applyProfile && control >= 7)) {
+		const r = await sendControl(host.sessionId, {
+			...(model ? { model } : {}), ...(thinking ? { thinking } : {}),
+			...(profile && control >= 7 ? { parallel: profile.parallel } : {}),
+		});
 		if (!r.ok) return json({ error: r.error ?? "바꾸지 못했습니다" }, 502);
 	}
 	if (hasAccounts && !needsRestart) {
@@ -1587,7 +1639,9 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 		}
 	}
 	if (pathname === "/internal/session-settings" && req.method === "GET") {
-		return json({ settings: liveSettings(prefsOf(new URL(req.url).searchParams.get("sessionId") ?? "")) });
+		const settings = liveSettings(prefsOf(new URL(req.url).searchParams.get("sessionId") ?? ""));
+		const parallel = Object.fromEntries([...profiles].filter(([, p]) => PARALLEL_MODES.has(p.parallel)).map(([key, p]) => [key, p.parallel]));
+		return json({ settings, parallel });
 	}
 	if (pathname === "/internal/session-accounts" && req.method === "GET") {
 		const u = new URL(req.url);
@@ -1637,6 +1691,7 @@ async function handleInternal(req: Request, server: Server, pathname: string, fr
 			running,
 			queued: typeof b.queued === "number" ? b.queued : 0,
 			thinking: typeof b.thinking === "string" ? b.thinking.slice(0, 20) : null,
+			parallel: typeof b.parallel === "string" && (!b.parallel || PARALLEL_MODES.has(b.parallel)) ? b.parallel : null,
 			accounts: stringRecord(b.accounts),
 			chosen: stringRecord(b.chosen),
 			control: typeof b.control === "number" ? b.control : 0,
@@ -2322,8 +2377,10 @@ async function createSession(req: Request): Promise<Response> {
 
 	const model = typeof body.model === "string" ? body.model.trim() : "";
 	if (model && !MODEL_RE.test(model)) return json({ error: "model 형식이 올바르지 않습니다" }, 400);
-	const thinking = typeof body.thinking === "string" ? body.thinking.trim() : "";
-	if (thinking && !THINKING_LEVELS.has(thinking)) return json({ error: "thinking 값이 올바르지 않습니다" }, 400);
+	const target = model && (body.thinking || profiles.has(model)) ? (await listModels()).find(m => m.selector === model) : undefined;
+	if (model && body.thinking && !target) return json({ error: "이 모델에서 지원하지 않는 설정입니다." }, 400);
+	const thinking = typeof body.thinking === "string" ? body.thinking.trim() : target ? profileFor(target).thinking : "";
+	if (!supportsThinking(target, thinking)) return json({ error: "이 모델에서 지원하지 않는 설정입니다." }, 400);
 	// Accounts are this server's logins; sessions the dashboard starts on a remote computer use them
 	// too (through this server's auth-broker).
 	const accounts = await validAccountChoice(body.accounts);
@@ -3127,6 +3184,7 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 						...h,
 						...(bg?.running.length || bg?.queued ? { background: { running: bg.running, queued: bg.queued } } : {}),
 						thinking: bg?.thinking ?? null,
+						parallel: bg?.parallel ?? null,
 						modelControl: (bg?.control ?? 0) >= 1,
 						accountControl: (bg?.control ?? 0) >= 2,
 						accounts: bg?.accounts ?? {},
@@ -3277,9 +3335,10 @@ async function handle(req: Request, server: Server): Promise<Response | undefine
 			}
 		}
 		if (pathname === "/api/model-rules" && method === "GET") return await readModelRules();
+		if (pathname === "/api/model-profiles" && method === "POST") return await saveProfile(req);
 		if (pathname === "/api/models" && method === "GET") {
 			try {
-				return json({ models: await listModels() });
+				return json({ models: (await listModels()).map(m => ({ ...m, profile: profileFor(m) })) });
 			} catch {
 				return json({ models: [] });
 			}

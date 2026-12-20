@@ -372,6 +372,13 @@ form.grid .field { display: flex; flex-direction: column; gap: .3rem; font-size:
 #rules-scope { text-overflow: ellipsis; }
 #rules-context { margin: 10px 0 0; font-size: 13px; }
 #rules-content { margin-top: 18px; font-size: 14px; }
+#profile-form { margin-top: 16px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; gap: 12px; }
+#profile-form h3, #profile-form p { margin: 0; }
+#profile-form h3 { font-size: 15px; }
+.profile-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.profile-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.profile-actions span { flex: 1; min-width: 8rem; }
+#profile-error { color: var(--err); }
 #rules-content h3 { font-size: 14px; margin: 20px 0 8px; }
 #rules-content p { margin: 8px 0; }
 #rules-content details { margin: 14px 0; }
@@ -1040,6 +1047,7 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 			<label><span>생각 수준</span>
 				<select name="thinking" id="new-thinking"></select>
 			</label>
+			<div class="full profile-note" id="new-profile" hidden></div>
 			<div class="full acct-selects" id="new-accounts"></div>
 			<label class="full"><span>초기 프롬프트 <span class="muted">(선택)</span></span>
 				<textarea name="prompt" maxlength="4000" placeholder="세션을 시작할 때 보낼 첫 요청"></textarea>
@@ -1065,6 +1073,10 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 		<form class="grid" id="model-form">
 			<label class="full"><span>모델</span><select name="model" id="chg-model"></select></label>
 			<label class="full"><span>생각 수준</span><select name="thinking" id="chg-thinking"></select></label>
+			<div class="full profile-actions profile-note" id="chg-profile-row" hidden>
+				<span id="chg-profile"></span>
+				<button type="button" id="chg-use-profile">기본값 불러오기</button>
+			</div>
 			<div class="full acct-selects" id="chg-accounts"></div>
 		</form>
 	</div>
@@ -1084,6 +1096,24 @@ dialog#nodes-dialog { width: min(620px, 96vw); }
 	<div class="dlg-body">
 		<label class="rules-scope">조회 대상<select id="rules-scope"></select></label>
 		<p id="rules-context" class="muted"></p>
+		<form class="grid" id="profile-form">
+			<h3 class="full">모델별 기본값</h3>
+			<label class="full">모델<select id="profile-model" required></select></label>
+			<label>생각 수준<select id="profile-thinking"></select></label>
+			<label>서브에이전트 자동 병렬화<select id="profile-parallel">
+				<option value="">omp 기본값</option>
+				<option value="off">끔</option>
+				<option value="suggest">제안만</option>
+				<option value="on">자동 판단</option>
+			</select></label>
+			<p class="full profile-note" id="profile-help"></p>
+			<p class="full profile-note">이 서버와 연결된 컴퓨터에서 해당 모델을 선택할 때 적용합니다. 실행 중인 세션은 모델 변경 창에서 기본값을 불러오세요.</p>
+			<div class="full profile-actions">
+				<span role="alert" id="profile-error"></span>
+				<button type="button" id="profile-reset">기본값 해제</button>
+				<button type="submit" class="primary" id="profile-save">저장</button>
+			</div>
+		</form>
 		<div id="rules-content" aria-live="polite"></div>
 	</div>
 </dialog>
@@ -2226,7 +2256,7 @@ $("new-session").addEventListener("submit", async ev => {
 	const thinking = String(fd.get("thinking") || "").trim();
 	const prompt = String(fd.get("prompt") || "").trim();
 	if (model) body.model = model;
-	if (thinking) body.thinking = thinking;
+	if (model || thinking) body.thinking = thinking;
 	const accounts = readAccountSelects($("new-accounts"));
 	if (Object.keys(accounts).length) body.accounts = accounts;
 	if (prompt) body.prompt = prompt;
@@ -2248,7 +2278,7 @@ $("new-session").addEventListener("submit", async ev => {
 		if (res.created) toast(en ? `Created directory: ${res.cwd}` : `디렉터리를 새로 만들었습니다: ${res.cwd}`);
 		form.reset();
 		fillModelSelect($("new-model"), "", t("기본 모델 (설정값)", "Default model (settings)"));
-		fillThinkingSelect($("new-thinking"), "", "");
+		useModelDefaults("new");
 		renderNewAccounts();
 		onTargetChange();
 		dialog.close();
@@ -2713,8 +2743,9 @@ $("db-pick").addEventListener("click", () => {
 
 const PROVIDER_NAMES = { anthropic: "Claude", "openai-codex": "Codex (ChatGPT)", openai: "OpenAI", google: "Gemini" };
 const THINKING_NAMES = en
-	? { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", auto: "Auto" }
-	: { off: "끔", minimal: "최소", low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대", auto: "자동" };
+	? { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", persistent: "Persistent", auto: "Auto" }
+	: { off: "끔", minimal: "최소", low: "낮음", medium: "보통", high: "높음", xhigh: "매우 높음", max: "최대", persistent: "지속 추론", auto: "자동" };
+const PARALLEL_NAMES = { off: t("끔", "Off"), suggest: t("제안만", "Suggest only"), on: t("자동 판단", "Automatic") };
 
 /** `<select>` of available models grouped by provider; `defaultLabel` adds a "keep default" first entry. */
 function fillModelSelect(sel, current, defaultLabel) {
@@ -2735,14 +2766,42 @@ function fillModelSelect(sel, current, defaultLabel) {
 
 /** Thinking levels the chosen model accepts ("" keeps the session's/omp's default). */
 function fillThinkingSelect(sel, modelSelector, current, defaultLabel = t("기본", "Default")) {
-	const levels = state.models.find(m => m.selector === modelSelector)?.thinking
-		?? [...new Set(state.models.flatMap(m => m.thinking))];
+	// An unspecified model is resolved by omp in the target project. Only offer common levels.
+	const levels = modelSelector ? state.models.find(m => m.selector === modelSelector)?.thinking ?? []
+		: state.models[0]?.thinking.filter(level => state.models.every(m => m.thinking.includes(level))) ?? [];
+	sel.disabled = !levels.length;
 	sel.replaceChildren(el("option", { value: "" }, defaultLabel),
 		...levels.map(level => {
 			const name = THINKING_NAMES[level];
 			return el("option", { value: level }, !name ? level : en ? name : `${name} (${level})`);
 		}));
 	sel.value = levels.includes(current) ? current : "";
+}
+
+function profileText(profile) {
+	const reasoning = THINKING_NAMES[profile?.thinking] ?? t("기본", "Default");
+	const parallel = PARALLEL_NAMES[profile?.parallel] ?? t("기본", "Default");
+	return en ? `Model defaults: ${reasoning} · Auto-parallel: ${parallel}` : `모델 기본값: ${reasoning} · 자동 병렬화: ${parallel}`;
+}
+
+function useModelDefaults(prefix, keepLive = false) {
+	const selector = $(`${prefix}-model`).value;
+	const model = state.models.find(m => m.selector === selector);
+	const profile = model?.profile;
+	const live = prefix === "chg" ? modelChange.host : null;
+	const current = live?.model && selector === `${live.model.provider}/${live.model.id}`;
+	fillThinkingSelect($(`${prefix}-thinking`), selector, keepLive ? live.thinking : profile?.thinking,
+		live ? t("그대로", "Unchanged") : t("omp 기본값", "omp default"));
+	const note = $(`${prefix}-profile`);
+	note.textContent = profileText(profile);
+	if (!live) {
+		note.hidden = !model;
+		return;
+	}
+	modelChange.applyProfile = !keepLive;
+	$("chg-profile-row").hidden = !model;
+	$("chg-use-profile").hidden = !current || !keepLive;
+	if (profile?.parallel && live.parallel == null) note.textContent += t(" · 병렬 설정은 세션 재시작 필요", " · Restart session for parallel settings");
 }
 
 function modelButton(h, model) {
@@ -2754,6 +2813,7 @@ function modelButton(h, model) {
 	return el("button", { type: "button", class: "model-btn", title, disabled: !canChange, onclick: () => h.modelControl ? openModelDialog(h) : restartForControl(h) },
 		el("span", { class: "v" }, state.models.find(m => m.selector === model)?.name ?? model),
 		h.thinking && el("span", { class: "th" }, THINKING_NAMES[h.thinking] ?? h.thinking),
+		h.parallel && h.parallel !== "off" && el("span", { class: "th" }, t("병렬 ", "Parallel ") + PARALLEL_NAMES[h.parallel]),
 		canChange && icon("pencil"));
 }
 
@@ -2769,7 +2829,8 @@ async function restartForControl(h) {
 }
 
 const modelDialog = $("model-dialog");
-const modelChange = { host: null };
+const modelChange = { host: null, applyProfile: false };
+$("chg-use-profile").onclick = () => useModelDefaults("chg");
 
 function openModelDialog(h) {
 	modelChange.host = h;
@@ -2777,7 +2838,7 @@ function openModelDialog(h) {
 	$("model-title").textContent = `${t("모델·계정 바꾸기", "Change model & account")} — ${hostName(h)}`;
 	$("model-error").textContent = "";
 	fillModelSelect($("chg-model"), current, "");
-	fillThinkingSelect($("chg-thinking"), current, h.thinking ?? "", t("그대로", "Unchanged"));
+	useModelDefaults("chg", true);
 	// A session started before account choice existed takes it by restarting (the conversation continues).
 	renderAccountSelects($("chg-accounts"), h.accountChoice ?? {}, {
 		active: h.accounts ?? {},
@@ -2788,7 +2849,58 @@ function openModelDialog(h) {
 	modelDialog.showModal();
 }
 
-// ---------- read-only model routing ----------
+// ---------- per-model defaults and read-only omp routing ----------
+function showProfileHelp() {
+	const persistent = $("profile-thinking").value === "persistent";
+	const parallel = $("profile-parallel").value;
+	$("profile-help").textContent = [
+		persistent && t("지속 추론은 여러 단계의 작업을 이어가는 별도 모드입니다.", "Persistent is a separate reasoning mode for multi-stage work."),
+		parallel === "on" || parallel === "suggest"
+			? t("omp가 병렬 처리할 일을 판단합니다. 자동 판단은 위임도 권장합니다. judge와 task 도구가 필요하며 사용량이 늘 수 있습니다. Codex 전용 Ultra와는 다릅니다.",
+				"omp checks for parallel work. Automatic also encourages delegation. Requires a native judge and the task tool, and may increase usage. This is not Codex Ultra.")
+			: t("자동 병렬화를 꺼도 모델이 직접 서브에이전트를 호출할 수 있습니다.", "Turning off automatic parallelism does not block manual subagent calls."),
+	].filter(Boolean).join(" ");
+}
+
+function showProfile(reset = false) {
+	const model = state.models.find(m => m.selector === $("profile-model").value);
+	const profile = reset ? null : model?.profile;
+	fillThinkingSelect($("profile-thinking"), model?.selector, profile?.thinking, t("omp 기본값", "omp default"));
+	$("profile-parallel").value = profile?.parallel ?? "";
+	$("profile-error").textContent = "";
+	$("profile-save").disabled = !model;
+	showProfileHelp();
+}
+
+function fillProfileModels(preferred) {
+	const selector = state.models.some(m => m.selector === preferred) ? preferred
+		: state.models.find(m => m.profile?.thinking || m.profile?.parallel)?.selector ?? state.models[0]?.selector ?? "";
+	fillModelSelect($("profile-model"), selector, "");
+	showProfile();
+}
+
+$("profile-model").onchange = () => showProfile();
+$("profile-thinking").onchange = $("profile-parallel").onchange = showProfileHelp;
+$("profile-reset").onclick = () => showProfile(true);
+$("profile-form").onsubmit = async ev => {
+	ev.preventDefault();
+	const model = $("profile-model").value;
+	const body = { model, thinking: $("profile-thinking").value, parallel: $("profile-parallel").value };
+	$("profile-save").disabled = true;
+	$("profile-error").textContent = "";
+	try {
+		const result = await api("/api/model-profiles", { body });
+		const item = state.models.find(m => m.selector === model);
+		if (item) item.profile = result.profile;
+		if ($("new-model").value === model) useModelDefaults("new");
+		if (modelDialog.open && $("chg-model").value === model) useModelDefaults("chg");
+		toast(`${item?.name ?? model} · ${t("기본값을 저장했습니다", "Defaults saved")}`);
+	} catch (err) {
+		$("profile-error").textContent = err.message;
+	} finally {
+		$("profile-save").disabled = false;
+	}
+};
 const roleNames = new Map([
 	["default", t("기본 대화", "Default chat")], ["smol", t("빠른 작업", "Fast tasks")],
 	["slow", t("심층 추론", "Reasoning")], ["vision", t("이미지 분석", "Vision")],
@@ -2880,6 +2992,7 @@ function openRules(host) {
 		...state.hosts.map(h => el("option", { value: h.instanceId }, `${h.node?.name ?? t("이 서버", "This server")} · ${hostName(h)}`)));
 	rulesScope.value = host?.instanceId ?? "";
 	if (host && !rulesScope.value) return toast(t("세션을 찾을 수 없습니다", "Session not found."), true);
+	fillProfileModels(modelDialog.open ? $("chg-model").value : $("new-model").value || $("profile-model").value);
 	showModalNoKeyboard(rulesDialog);
 	loadRules();
 }
@@ -3036,13 +3149,13 @@ async function loadAccounts() {
 	} catch {}
 }
 
-$("chg-model").addEventListener("change", ev => {
-	fillThinkingSelect($("chg-thinking"), ev.currentTarget.value, $("chg-thinking").value, t("그대로", "Unchanged"));
+$("chg-model").addEventListener("change", () => {
+	useModelDefaults("chg");
 	syncModelAccess($("chg-model"), $("chg-accounts"));
 });
 $("chg-accounts").addEventListener("change", () => syncModelAccess($("chg-model"), $("chg-accounts")));
-$("new-model").addEventListener("change", ev => {
-	fillThinkingSelect($("new-thinking"), ev.currentTarget.value, $("new-thinking").value);
+$("new-model").addEventListener("change", () => {
+	useModelDefaults("new");
 	syncModelAccess($("new-model"), $("new-accounts"));
 });
 $("new-accounts").addEventListener("change", () => syncModelAccess($("new-model"), $("new-accounts")));
@@ -3055,7 +3168,7 @@ $("model-form").addEventListener("submit", async ev => {
 	const accounts = readAccountSelects($("chg-accounts"), true);
 	const body = {
 		...(model && model !== current ? { model } : {}),
-		...(thinking && thinking !== h.thinking ? { thinking } : {}),
+		...(modelChange.applyProfile ? { applyProfile: true, thinking } : thinking && thinking !== h.thinking ? { thinking } : {}),
 		...(Object.keys(accounts).length ? { accounts } : {}),
 	};
 	if (!Object.keys(body).length) return modelDialog.close();
@@ -3066,7 +3179,8 @@ $("model-form").addEventListener("submit", async ev => {
 		const res = await api(hostUrl(h, "model"), { body });
 		modelDialog.close();
 		const accountText = Object.values(accounts).map(k => k ? `${t("계정", "account")} ${k.replace(/^email:|\|org:.*$/g, "")}` : t("계정 자동", "account auto")).join(", ");
-		const changes = [body.model, body.thinking && `${t("생각", "Reasoning")} ${THINKING_NAMES[body.thinking] ?? body.thinking}`, accountText].filter(Boolean).join(" · ");
+		const changes = [body.model, body.thinking && `${t("생각", "Reasoning")} ${THINKING_NAMES[body.thinking] ?? body.thinking}`,
+			body.applyProfile && !body.model && t("모델 설정", "Model settings"), accountText].filter(Boolean).join(" · ");
 		toast(en
 			? `${hostName(h)}: changed to ${changes}${res.restarted ? " (session restarted)" : ""}`
 			: `${hostName(h)}: ${changes}(으)로 바꿨습니다${res.restarted ? " (세션을 다시 시작했습니다)" : ""}`);
@@ -4862,9 +4976,16 @@ async function loadLists() {
 	loadAccounts();
 	api("/api/models").then(({ models }) => {
 		state.models = models;
-		if (rulesDialog.open) showRuleNames();
+		if (rulesDialog.open) {
+			showRuleNames();
+			fillProfileModels(modelDialog.open ? $("chg-model").value : $("new-model").value);
+		}
+		if (modelDialog.open) {
+			fillModelSelect($("chg-model"), $("chg-model").value, "");
+			useModelDefaults("chg", true);
+		}
 		fillModelSelect($("new-model"), $("new-model").value, t("기본 모델 (설정값)", "Default model (from settings)"));
-		fillThinkingSelect($("new-thinking"), $("new-model").value, $("new-thinking").value);
+		useModelDefaults("new");
 		state.cardRevision++;
 		state.renderedSignature = null; // cards show the models' names
 		render();

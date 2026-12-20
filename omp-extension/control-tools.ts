@@ -68,7 +68,7 @@ export default function controlTools(pi: Pi): void {
 			cwd: z.string().describe("Working folder"),
 			prompt: z.string().optional().describe("First message for the new session"),
 			model: z.string().optional().describe("provider/model id from dashboard_models (default: the configured model)"),
-			thinking: z.string().optional().describe("Thinking level: low, medium, high, xhigh, max, …"),
+			thinking: z.string().optional().describe("Use a thinking level supported by this model (see dashboard_models), e.g. high, max or persistent. Omit to use its saved default."),
 			account: z.string().optional().describe("Claude account email (or part of it) to use, or 'auto'"),
 			computer: z.string().optional().describe("Connected computer name to run on (default: this server)"),
 			createDir: z.boolean().optional().describe("Create the folder if it is missing"),
