@@ -3261,12 +3261,13 @@ function openReauth({ provider, email }) {
 			steps.append(el("p", {}, t("인증 페이지에 이 코드를 입력하세요: ", "Enter this code on the sign-in page: "), el("code", {}, job.deviceCode)));
 			return;
 		}
-		const input = el("input", { type: "password", required: true, autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "http://localhost:54545/callback?…" });
+		const input = el("input", { type: "password", required: true, autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "8192", placeholder: t("승인 코드 또는 http://localhost:…", "Code or http://localhost:…") });
 		const submit = el("button", { type: "submit" }, t("로그인 완료", "Finish sign-in"));
 		const form = el("form", { autocomplete: "off" },
-			el("label", {}, t("승인 후 주소", "Return URL"), input), submit);
-		steps.append(el("p", {}, t("승인 후 localhost에 연결할 수 없다고 나오면, 그 탭의 주소 전체를 복사해 아래에 붙여넣으세요. 주소를 다른 사람에게 공유하지 마세요.",
-			"If localhost is unreachable after approval, copy the entire address from that tab and paste it below. Do not share the address.")), form);
+			el("label", {}, t("Claude 승인 코드 또는 승인 후 주소", "Claude authorization code or return URL"), input), submit);
+		steps.append(el("p", {}, t("Claude가 보여주는 코드를 통째로 복사하세요. # 뒤의 값도 포함하세요. localhost 연결 오류가 뜨면 대신 그 탭의 주소 전체를 복사하세요.",
+			"Copy the complete code from Claude, including anything after #. If localhost is unreachable, copy the entire address from that tab instead.")),
+			form, el("p", { class: "muted" }, t("승인 코드와 주소는 이 창에만 입력하세요. 채팅에 보내지 마세요.", "Only paste the code or address here, never in chat.")));
 		form.onsubmit = async ev => {
 			ev.preventDefault();
 			submit.disabled = true;
@@ -3277,7 +3278,14 @@ function openReauth({ provider, email }) {
 				await reauthApi({ action: "complete", id, callback });
 				form.remove();
 			} catch (err) {
-				error.textContent = err.code === "callback" ? t("이번 승인 후 주소 전체를 붙여넣으세요.", "Paste the complete return URL for this sign-in.") : err.message;
+				error.textContent = ({
+					"wrong-login": t("다른 로그인 시도의 값입니다. 위 버튼으로 연 최신 탭에서 승인한 결과를 사용하세요.", "This belongs to a different sign-in. Use the latest tab opened from the button above."),
+					"missing-state": t("주소에서 확인 값이 빠졌습니다. 주소 끝까지 복사하거나 Claude가 표시한 코드를 입력하세요.", "The return address is incomplete. Copy the full address or the code shown by Claude."),
+					format: t("승인 전 로그인 링크가 아니라, 승인 후 받은 코드나 localhost 주소를 입력하세요.", "Enter the code or localhost address after approval, not the original sign-in link."),
+					denied: t("승인이 거절됐습니다. 창을 닫고 다시 로그인하세요.", "Approval was denied. Close this window and sign in again."),
+					"not-waiting": t("이미 제출했거나 대기 시간이 지났습니다. 로그인 상태를 확인하세요.", "Already submitted or timed out. Check your sign-in status."),
+					expired: t("로그인이 만료됐습니다. 창을 닫고 다시 로그인하세요.", "Sign-in expired. Close this window and start again."),
+				})[err.code] ?? err.message;
 				submit.disabled = false;
 			}
 		};

@@ -1185,7 +1185,8 @@ async function handleReauth(req: Request): Promise<Response> {
 		return json({ ok: true });
 	}
 	if (body.action === "complete") {
-		if (!(await job.complete(body.callback))) return json({ error: "이번 로그인에 해당하는 승인 후 주소를 입력하세요.", code: "callback" }, 400);
+		const code = await job.complete(body.callback);
+		if (code) return json({ error: "Claude 승인 코드 또는 승인 후 주소를 확인하세요.", code }, 400);
 	} else if (body.action !== "status") return json({ error: "잘못된 요청입니다" }, 400);
 	return json(job.view());
 }

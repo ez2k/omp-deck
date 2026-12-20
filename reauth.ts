@@ -31,6 +31,57 @@ export function accountLogins(path: string): (Account & { expired: boolean })[] 
 const LOGIN_MS = 5 * 60_000;
 const CLAUDE_CALLBACK = "http://localhost:54545/callback";
 
+type ApprovalError = "format" | "wrong-login" | "missing-state" | "denied" | "not-waiting";
+
+/** Accept omp's manual code forms as well as a loopback return address.
+ * Never fetch a pasted URL. A redirect must include its state; a code alone
+ * is usable only with the proof key held by the initiating CLI process. */
+export function parseClaudeApproval(input: unknown, expected: string, hasPkce: boolean): { code: string } | ApprovalError {
+	if (typeof input !== "string" || input.length > 8192 || !expected) return "format";
+	const value = input.trim();
+	let code = value;
+	let state: string | null = null;
+	const query = /^[?#]?(?:code|state|error)=/.test(value);
+	const address = /^(?:https?:\/\/|localhost:|127\.0\.0\.1:|\[::1\]:)/i.test(value);
+	if (address || query) {
+		let params: URLSearchParams;
+		if (address) {
+			const url = URL.parse(/^https?:\/\//i.test(value) ? value : `http://${value}`);
+			if (!url || url.username || url.password) return "format";
+			const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
+				url.port === "54545" && /^\/callback\/?$/.test(url.pathname);
+			const hosted = ["https://platform.claude.com", "https://console.anthropic.com", "https://claude.ai"].includes(url.origin)
+				&& url.pathname === "/oauth/code/callback";
+			if (!loopback && !hosted) return "format";
+			params = url.searchParams;
+			if (url.hash) {
+				const fragment = url.hash.slice(1);
+				if (/^(?:code|state|error)=/.test(fragment)) {
+					for (const [key, val] of new URLSearchParams(fragment)) params.append(key, val);
+				} else params.append("state", fragment);
+			}
+		} else params = new URLSearchParams(value.replace(/^[?#]/, ""));
+		if (params.getAll("code").length > 1 || params.getAll("state").length > 1) return "format";
+		state = params.get("state");
+		if (params.has("error")) return state === expected ? "denied" : "wrong-login";
+		code = params.get("code") ?? "";
+	}
+	const hash = code.indexOf("#");
+	if (hash !== -1) {
+		const embedded = code.slice(hash + 1);
+		if (embedded !== expected) return "wrong-login";
+		state ??= embedded;
+		code = code.slice(0, hash);
+	}
+	if (state !== null && state !== expected) return "wrong-login";
+	if (!code || !/^[\w~-]+={0,2}$/.test(code) || code.startsWith("sk-") || code === expected) return "format";
+	if (!state) {
+		if (address || query || !hasPkce) return "missing-state";
+		if (code.length < 16) return "format";
+	}
+	return { code };
+}
+
 type Status = "starting" | "waiting" | "verifying" | "success" | "mismatch" | "failed" | "expired";
 
 /** One interactive login at a time. Only the initiating dashboard gets the
@@ -102,15 +153,14 @@ export class Reauth {
 		}
 	}
 
-	/** A remote browser cannot reach omp's localhost callback. Accept only the
-	 * matching return URL and send just its code and state to the fixed listener. */
-	async complete(value: unknown): Promise<boolean> {
-		if (this.status !== "waiting" || this.account.provider !== "anthropic" || typeof value !== "string" || value.length > 8192) return false;
-		const returned = URL.parse(value);
-		if (!returned || returned.origin + returned.pathname !== CLAUDE_CALLBACK || returned.username || returned.password) return false;
-		const code = returned.searchParams.get("code");
-		const state = returned.searchParams.get("state");
-		if (!code || !state || state !== new URL(this.#url).searchParams.get("state")) return false;
+	/** Only the fixed local CLI listener receives the approval. */
+	async complete(value: unknown): Promise<ApprovalError | null> {
+		if (this.status !== "waiting" || this.account.provider !== "anthropic") return "not-waiting";
+		const params = new URL(this.#url).searchParams;
+		const state = params.get("state")!;
+		const result = parseClaudeApproval(value, state, !!params.get("code_challenge") && params.get("code_challenge_method") === "S256");
+		if (typeof result === "string") return result;
+		const { code } = result;
 		this.status = "verifying";
 		try {
 			const response = await fetch(`http://127.0.0.1:54545/callback?${new URLSearchParams({ code, state })}`, {
@@ -121,6 +171,6 @@ export class Reauth {
 		} catch {
 			this.stop();
 		}
-		return true;
+		return null;
 	}
 }
